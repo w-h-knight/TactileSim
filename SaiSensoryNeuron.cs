@@ -5,12 +5,16 @@ using System.Numerics;
 namespace TactileSim;
 
 /// <summary>
-/// Multi-heminode Slowly Adapting Type I (SAI) tactile afferent mapped in 3D space.
+/// Multi-heminode Slowly Adapting Type I (SAI / Merkel cell-neurite) tactile afferent mapped in 3D space.
+/// Implements ISensoryAfferent and routes peripheral trunk spikes through its DRG T-junction into the CNS.
 /// </summary>
-public class SaiSensoryNeuron
+public class SaiSensoryNeuron : ISensoryAfferent
 {
     public int Id { get; }
     public HandZone Zone { get; }
+    public SensoryModality Modality => SensoryModality.SaiMerkel;
+    public AxonFiberType FiberType => AxonFiberType.ABeta;
+
     public Vector3 Center { get; }
     public Vector3 Normal { get; }
     public float BoundingRadiusMm { get; }
@@ -18,8 +22,14 @@ public class SaiSensoryNeuron
 
     public MerkelComplex[] Complexes;
     public Heminode[] Heminodes;
-    public List<float> TrunkSpikeTimes { get; } = new();
 
+    public List<float> PeripheralSpikeTimes { get; } = new();
+    public List<float> CentralSpikeTimes { get; } = new();
+
+    // Alias kept for backward compatibility with existing test scripts
+    public List<float> TrunkSpikeTimes => PeripheralSpikeTimes;
+
+    private DrgTJunction _drg;
     private readonly Random _rng;
 
     // Calibrated biophysical constants
@@ -51,9 +61,21 @@ public class SaiSensoryNeuron
         SkinBlurSigmaMm = skinBlurSigmaMm;
         Complexes = complexes;
         Heminodes = heminodes;
+        _drg = DrgTJunction.CreateDefault(AxonFiberType.ABeta);
         _rng = new Random(seed);
     }
 
+    /// <summary>
+    /// Advances the neuron using the unified multi-modal SkinStimulusSample contract.
+    /// </summary>
+    public void Step(float timeMs, float dt, Func<Vector3, Vector3, float, SkinStimulusSample> sampleStimulus3D)
+    {
+        Step(timeMs, dt, (pos, norm, t) => sampleStimulus3D(pos, norm, t).IndentationMm);
+    }
+
+    /// <summary>
+    /// Advances the neuron using a scalar indentation depth function (mm).
+    /// </summary>
     public void Step(float timeMs, float dt, Func<Vector3, Vector3, float, float> samplePressure3D)
     {
         for (int h = 0; h < Heminodes.Length; h++)
@@ -128,7 +150,16 @@ public class SaiSensoryNeuron
                 firingHeminode = h;
                 hn.Voltage = VReset;
                 hn.RefractoryTimer = RefractoryPeriod;
-                TrunkSpikeTimes.Add(timeMs + hn.BranchDelayToTrunk);
+
+                float peripheralTime = timeMs + hn.BranchDelayToTrunk;
+                PeripheralSpikeTimes.Add(peripheralTime);
+
+                // Route through DRG T-junction into the Central Nervous System
+                float? centralArrival = _drg.ProcessPeripheralSpike(peripheralTime);
+                if (centralArrival.HasValue)
+                {
+                    CentralSpikeTimes.Add(centralArrival.Value);
+                }
             }
         }
 

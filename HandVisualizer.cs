@@ -47,7 +47,7 @@ public static class HandVisualizer
 <title>TactileSim - 3D Human Right Hand SAI Map</title>
 <script src="https://cdn.plot.ly/plotly-2.32.0.min.js"></script>
 <style>
-  body { margin: 0; background-color: #111318; color: #e6e8ec; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { margin: 0; background-color: #111318; color: #e6e8ec; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
   #header { padding: 12px 20px; background: #1a1d24; border-bottom: 1px solid #2c313c; display: flex; justify-content: space-between; align-items: center; }
   #header h1 { margin: 0; font-size: 18px; font-weight: 600; }
   #header span { font-size: 13px; color: #9aa0ac; }
@@ -77,20 +77,20 @@ const traces = [
                 xList.Add(n.Center.X.ToString("F2"));
                 yList.Add(n.Center.Y.ToString("F2"));
                 zList.Add(n.Center.Z.ToString("F2"));
-                textList.Add($""Neuron #{n.Id}<br>Zone: {n.Zone}<br>Arbor Radius: {n.BoundingRadiusMm:F2} mm<br>Complexes: {n.Complexes.Length}"");
+                textList.Add($"'Neuron #{n.Id}<br>Zone: {n.Zone}<br>Arbor Radius: {n.BoundingRadiusMm:F2} mm<br>Complexes: {n.Complexes.Length}'");
             }
 
             string color = GetZoneColor(group.Key);
             sb.AppendLine("  {");
-            sb.AppendLine($"    name: "{group.Key} ({group.Count()})",");
-            sb.AppendLine("    type: "scatter3d",");
-            sb.AppendLine("    mode: "markers",");
+            sb.AppendLine($"    name: '{group.Key} ({group.Count()})',");
+            sb.AppendLine("    type: 'scatter3d',");
+            sb.AppendLine("    mode: 'markers',");
             sb.AppendLine($"    x: [{string.Join(",", xList)}],");
             sb.AppendLine($"    y: [{string.Join(",", yList)}],");
             sb.AppendLine($"    z: [{string.Join(",", zList)}],");
             sb.AppendLine($"    text: [{string.Join(",", textList)}],");
-            sb.AppendLine("    hoverinfo: "text",");
-            sb.AppendLine($"    marker: {{ size: 3.2, color: "{color}", opacity: 0.88 }}");
+            sb.AppendLine("    hoverinfo: 'text',");
+            sb.AppendLine($"    marker: {{ size: 3.2, color: '{color}', opacity: 0.88 }}");
             sb.AppendLine("  },");
         }
 
@@ -111,35 +111,35 @@ const traces = [
         }
 
         sb.AppendLine("  {");
-        sb.AppendLine($"    name: "Merkel Complexes (1:{step} sample, {cxList.Count:N0} pts)",");
-        sb.AppendLine("    type: "scatter3d",");
-        sb.AppendLine("    mode: "markers",");
-        sb.AppendLine("    visible: "legendonly",");
+        sb.AppendLine($"    name: 'Merkel Complexes (1:{step} sample, {cxList.Count:N0} pts)',");
+        sb.AppendLine("    type: 'scatter3d',");
+        sb.AppendLine("    mode: 'markers',");
+        sb.AppendLine("    visible: 'legendonly',");
         sb.AppendLine($"    x: [{string.Join(",", cxList)}],");
         sb.AppendLine($"    y: [{string.Join(",", cyList)}],");
         sb.AppendLine($"    z: [{string.Join(",", czList)}],");
-        sb.AppendLine("    hoverinfo: "skip",");
-        sb.AppendLine("    marker: {{ size: 1.4, color: "#FFD60A", opacity: 0.45 }}");
+        sb.AppendLine("    hoverinfo: 'skip',");
+        sb.AppendLine("    marker: { size: 1.4, color: '#FFD60A', opacity: 0.45 }");
         sb.AppendLine("  }");
 
         sb.AppendLine("""
 ];
 
 const layout = {
-  paper_bgcolor: "#111318",
-  plot_bgcolor: "#111318",
+  paper_bgcolor: '#111318',
+  plot_bgcolor: '#111318',
   margin: { l: 0, r: 0, b: 0, t: 10 },
   legend: {
-    font: { color: "#e6e8ec", size: 12 },
-    bgcolor: "rgba(26, 29, 36, 0.85)",
-    bordercolor: "#2c313c",
+    font: { color: '#e6e8ec', size: 12 },
+    bgcolor: 'rgba(26, 29, 36, 0.85)',
+    bordercolor: '#2c313c',
     borderwidth: 1
   },
   scene: {
-    aspectmode: "data",
-    xaxis: { title: "X: Radial (+Thumb) [mm]", color: "#9aa0ac", gridcolor: "#252932", zerolinecolor: "#3a404e" },
-    yaxis: { title: "Y: Distal (+Fingertips) [mm]", color: "#9aa0ac", gridcolor: "#252932", zerolinecolor: "#3a404e" },
-    zaxis: { title: "Z: Palmar (+Volar) [mm]", color: "#9aa0ac", gridcolor: "#252932", zerolinecolor: "#3a404e" },
+    aspectmode: 'data',
+    xaxis: { title: 'X: Radial (+Thumb) [mm]', color: '#9aa0ac', gridcolor: '#252932', zerolinecolor: '#3a404e' },
+    yaxis: { title: 'Y: Distal (+Fingertips) [mm]', color: '#9aa0ac', gridcolor: '#252932', zerolinecolor: '#3a404e' },
+    zaxis: { title: 'Z: Palmar (+Volar) [mm]', color: '#9aa0ac', gridcolor: '#252932', zerolinecolor: '#3a404e' },
     camera: {
       eye: { x: 0.0, y: -0.35, z: 2.1 },
       up: { x: 0, y: 1, z: 0 }
@@ -147,7 +147,7 @@ const layout = {
   }
 };
 
-Plotly.newPlot("plot", traces, layout, { responsive: true });
+Plotly.newPlot('plot', traces, layout, { responsive: true });
 </script>
 </body>
 </html>
