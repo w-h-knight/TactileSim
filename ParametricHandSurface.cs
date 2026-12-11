@@ -5,9 +5,8 @@ using System.Numerics;
 namespace TactileSim;
 
 /// <summary>
-/// Upgraded continuous 360-degree 3D model of an adult human right hand
-/// with 6x Poisson-disk saturation and spatial grid acceleration so all palmar
-/// and dorsal regions pack to 100% of their physiological SAI density targets.
+/// Continuous 360-degree 3D model of an adult human right hand with true hemispherical
+/// fingertip/thumb caps (eliminating polar bald spots) and O(1) spatial hash saturation.
 /// </summary>
 public class ParametricHandSurface : IHandSurface
 {
@@ -21,7 +20,7 @@ public class ParametricHandSurface : IHandSurface
         public float[] SegmentLengths = Array.Empty<float>();
         public float[] Radii = Array.Empty<float>();
         public HandZone[] PalmarZones = Array.Empty<HandZone>();
-        public float TotalLength;
+        public float TotalCylinderLength;
     }
 
     public ParametricHandSurface()
@@ -32,23 +31,23 @@ public class ParametricHandSurface : IHandSurface
     private void BuildRightHandGeometry()
     {
         AddDigit("Index", new Vector3(26f, 92f, 0f), Vector3.Normalize(new Vector3(0.05f, 1.0f, 0.0f)),
-            new[] { 27f, 23f, 20f }, new[] { 9.5f, 8.6f, 7.8f, 6.8f },
+            new[] { 27f, 23f, 14f }, new[] { 9.5f, 8.6f, 7.8f, 6.8f },
             new[] { HandZone.IndexProximal, HandZone.IndexMiddle, HandZone.IndexDistalPad });
 
         AddDigit("Middle", new Vector3(7f, 95f, 0f), new Vector3(0f, 1f, 0f),
-            new[] { 30f, 26f, 21f }, new[] { 9.8f, 8.9f, 8.0f, 7.0f },
+            new[] { 30f, 26f, 15f }, new[] { 9.8f, 8.9f, 8.0f, 7.0f },
             new[] { HandZone.MiddleProximal, HandZone.MiddleMiddle, HandZone.MiddleDistalPad });
 
         AddDigit("Ring", new Vector3(-12f, 92f, 0f), Vector3.Normalize(new Vector3(-0.04f, 1.0f, 0.0f)),
-            new[] { 28f, 24f, 20f }, new[] { 9.2f, 8.3f, 7.5f, 6.5f },
+            new[] { 28f, 24f, 14f }, new[] { 9.2f, 8.3f, 7.5f, 6.5f },
             new[] { HandZone.RingProximal, HandZone.RingMiddle, HandZone.RingDistalPad });
 
         AddDigit("Pinky", new Vector3(-30f, 86f, 0f), Vector3.Normalize(new Vector3(-0.09f, 1.0f, 0.0f)),
-            new[] { 22f, 18f, 17f }, new[] { 8.0f, 7.2f, 6.5f, 5.6f },
+            new[] { 22f, 18f, 12f }, new[] { 8.0f, 7.2f, 6.5f, 5.6f },
             new[] { HandZone.PinkyProximal, HandZone.PinkyMiddle, HandZone.PinkyDistalPad });
 
         AddDigit("Thumb", new Vector3(36f, 44f, 2f), Vector3.Normalize(new Vector3(0.56f, 0.81f, 0.14f)),
-            new[] { 27f, 24f }, new[] { 11.2f, 10.0f, 8.6f },
+            new[] { 27f, 16f }, new[] { 11.2f, 10.0f, 8.6f },
             new[] { HandZone.ThumbProximal, HandZone.ThumbDistalPad });
     }
 
@@ -64,7 +63,7 @@ public class ParametricHandSurface : IHandSurface
             SegmentLengths = lengths,
             Radii = radii,
             PalmarZones = zones,
-            TotalLength = total
+            TotalCylinderLength = total
         });
     }
 
@@ -127,34 +126,34 @@ public class ParametricHandSurface : IHandSurface
         return HandZone.PalmCentral;
     }
 
-    /// <summary>
-    /// Fast 2D spatial hash grid for O(1) Poisson-disk minimum-distance checks across thousands of candidates.
-    /// </summary>
-    private sealed class SpatialHash2D
+    private sealed class SpatialHash3D
     {
         private readonly float _cellSize;
-        private readonly Dictionary<(int, int), List<Vector2>> _buckets = new();
+        private readonly Dictionary<(int, int, int), List<Vector3>> _buckets = new();
 
-        public SpatialHash2D(float cellSize) => _cellSize = cellSize;
+        public SpatialHash3D(float cellSize) => _cellSize = cellSize;
 
-        public bool IsFarEnough(float x, float y, float minDist)
+        public bool IsFarEnough(Vector3 pt, float minDist)
         {
-            int gx = (int)MathF.Floor(x / _cellSize);
-            int gy = (int)MathF.Floor(y / _cellSize);
-            int searchRadius = (int)MathF.Ceiling(minDist / _cellSize);
+            int gx = (int)MathF.Floor(pt.X / _cellSize);
+            int gy = (int)MathF.Floor(pt.Y / _cellSize);
+            int gz = (int)MathF.Floor(pt.Z / _cellSize);
+            int r = (int)MathF.Ceiling(minDist / _cellSize);
             float minDistSq = minDist * minDist;
-            var pt = new Vector2(x, y);
 
-            for (int dx = -searchRadius; dx <= searchRadius; dx++)
+            for (int dx = -r; dx <= r; dx++)
             {
-                for (int dy = -searchRadius; dy <= searchRadius; dy++)
+                for (int dy = -r; dy <= r; dy++)
                 {
-                    if (_buckets.TryGetValue((gx + dx, gy + dy), out var list))
+                    for (int dz = -r; dz <= r; dz++)
                     {
-                        for (int i = 0; i < list.Count; i++)
+                        if (_buckets.TryGetValue((gx + dx, gy + dy, gz + dz), out var list))
                         {
-                            if (Vector2.DistanceSquared(list[i], pt) < minDistSq)
-                                return false;
+                            for (int i = 0; i < list.Count; i++)
+                            {
+                                if (Vector3.DistanceSquared(list[i], pt) < minDistSq)
+                                    return false;
+                            }
                         }
                     }
                 }
@@ -162,15 +161,15 @@ public class ParametricHandSurface : IHandSurface
             return true;
         }
 
-        public void Add(float x, float y)
+        public void Add(Vector3 pt)
         {
-            var key = ((int)MathF.Floor(x / _cellSize), (int)MathF.Floor(y / _cellSize));
+            var key = ((int)MathF.Floor(pt.X / _cellSize), (int)MathF.Floor(pt.Y / _cellSize), (int)MathF.Floor(pt.Z / _cellSize));
             if (!_buckets.TryGetValue(key, out var list))
             {
-                list = new List<Vector2>(4);
+                list = new List<Vector3>(4);
                 _buckets[key] = list;
             }
-            list.Add(new Vector2(x, y));
+            list.Add(pt);
         }
     }
 
@@ -178,13 +177,13 @@ public class ParametricHandSurface : IHandSurface
     {
         var seeds = new List<NeuronSeed>();
 
-        // 1. CONTINUOUS PALMAR & DORSAL PALM SURFACES (6x Oversampling for full Poisson-disk saturation)
+        // 1. CONTINUOUS PALMAR & DORSAL PALM SURFACES
         float minX = -42f, maxX = 50f, minY = 0f, maxY = 96f;
         float maxDensityMm2 = 0.16f * densityScale;
         int palmCandidates = (int)((maxX - minX) * (maxY - minY) * maxDensityMm2 * 6.0f);
 
-        var palmarGrid = new SpatialHash2D(2.0f);
-        var dorsalGrid = new SpatialHash2D(3.0f);
+        var palmarGrid = new SpatialHash3D(2.0f);
+        var dorsalGrid = new SpatialHash3D(3.0f);
 
         for (int i = 0; i < palmCandidates; i++)
         {
@@ -192,34 +191,31 @@ public class ParametricHandSurface : IHandSurface
             float cy = minY + (float)rng.NextDouble() * (maxY - minY);
             if (!IsInsidePalmSilhouette(cx, cy, out _)) continue;
 
-            // Palmar side
             HandZone pZone = ClassifyPalmarPalmZone(cx, cy);
             var pParam = PhysiologicalHandProfiles.GetParameters(pZone);
             float pTargetMm2 = (pParam.DensityUnitsPerCm2 / 100f) * densityScale;
-            // Hexagonal packing constant ~0.92 achieves exact target density at saturation
             float minSpacingPalmar = MathF.Sqrt(1f / pTargetMm2) * 0.90f;
 
-            if (palmarGrid.IsFarEnough(cx, cy, minSpacingPalmar))
+            var (pPos, pNorm) = EvalPalmSurface(cx, cy, isPalmar: true);
+            if (palmarGrid.IsFarEnough(pPos, minSpacingPalmar))
             {
-                palmarGrid.Add(cx, cy);
-                var (pos, norm) = EvalPalmSurface(cx, cy, isPalmar: true);
-                seeds.Add(new NeuronSeed(pos, norm, pParam));
+                palmarGrid.Add(pPos);
+                seeds.Add(new NeuronSeed(pPos, pNorm, pParam));
             }
 
-            // Dorsal (Back of Hand) side
             var dParam = PhysiologicalHandProfiles.GetParameters(HandZone.DorsalHand);
             float dTargetMm2 = (dParam.DensityUnitsPerCm2 / 100f) * densityScale;
             float minSpacingDorsal = MathF.Sqrt(1f / dTargetMm2) * 0.90f;
 
-            if (dorsalGrid.IsFarEnough(cx, cy, minSpacingDorsal))
+            var (dPos, dNorm) = EvalPalmSurface(cx, cy, isPalmar: false);
+            if (dorsalGrid.IsFarEnough(dPos, minSpacingDorsal))
             {
-                dorsalGrid.Add(cx, cy);
-                var (pos, norm) = EvalPalmSurface(cx, cy, isPalmar: false);
-                seeds.Add(new NeuronSeed(pos, norm, dParam));
+                dorsalGrid.Add(dPos);
+                seeds.Add(new NeuronSeed(dPos, dNorm, dParam));
             }
         }
 
-        // 2. CONTINUOUS 360-DEGREE FINGERS & THUMB (6x Oversampling across palmar & dorsal skin)
+        // 2. CONTINUOUS 360-DEGREE FINGERS & THUMB WITH TRUE HEMISPHERICAL END CAPS
         foreach (var digit in _digits)
         {
             Vector3 axis = digit.Direction;
@@ -228,61 +224,86 @@ public class ParametricHandSurface : IHandSurface
             Vector3 palmarOrtho = Vector3.Normalize(Vector3.Cross(axis, side));
 
             float avgR = 0.5f * (digit.Radii[0] + digit.Radii[^1]);
-            float circumference = 2f * MathF.PI * avgR;
-            float maxDigitDensityMm2 = 0.95f * densityScale;
-            int digitCandidates = (int)(digit.TotalLength * circumference * maxDigitDensityMm2 * 6.0f);
+            float tipRadius = digit.Radii[^1];
+            float cylinderArea = digit.TotalCylinderLength * (2f * MathF.PI * avgR);
+            float hemisphereArea = 2f * MathF.PI * tipRadius * tipRadius;
+            float totalArea = cylinderArea + hemisphereArea;
 
-            var digitGrid = new SpatialHash2D(1.2f);
+            float maxDigitDensityMm2 = 0.95f * densityScale;
+            int digitCandidates = (int)(totalArea * maxDigitDensityMm2 * 6.5f);
+            float hemisphereProb = hemisphereArea / totalArea;
+
+            // 3D spatial hash handles both cylinder and hemispherical cap without polar distortion
+            var digitGrid = new SpatialHash3D(1.1f);
 
             for (int i = 0; i < digitCandidates; i++)
             {
-                float distAlong = (float)rng.NextDouble() * digit.TotalLength;
-                float theta = (float)(rng.NextDouble() * 2.0 * Math.PI - Math.PI);
+                Vector3 pos;
+                Vector3 normal;
+                HandZone zone;
 
-                int segIdx = 0;
-                float accum = 0f;
-                for (int s = 0; s < digit.SegmentLengths.Length; s++)
+                if (rng.NextDouble() < hemisphereProb)
                 {
-                    if (distAlong <= accum + digit.SegmentLengths[s] || s == digit.SegmentLengths.Length - 1)
+                    // Uniform area sampling on the distal hemispherical cap:
+                    // phi = polar angle from distal tip axis (0 = apex, pi/2 = equator)
+                    float cosPhi = (float)rng.NextDouble(); // uniform in [0, 1] -> uniform surface area on hemisphere
+                    float sinPhi = MathF.Sqrt(MathF.Max(0f, 1f - cosPhi * cosPhi));
+                    float theta = (float)(rng.NextDouble() * 2.0 * Math.PI - Math.PI);
+
+                    bool isDorsal = MathF.Abs(theta) > (MathF.PI * 0.56f);
+                    // Exclude fingernail plate on the dorsal proximal-to-mid part of the hemisphere
+                    if (isDorsal && sinPhi > 0.45f && MathF.Abs(theta) > (MathF.PI * 0.68f))
+                        continue;
+
+                    zone = isDorsal ? HandZone.DorsalFingers : digit.PalmarZones[^1];
+                    normal = Vector3.Normalize(
+                        axis * cosPhi +
+                        (palmarOrtho * MathF.Cos(theta) + side * MathF.Sin(theta)) * sinPhi);
+
+                    Vector3 capCenter = digit.BaseStart + axis * digit.TotalCylinderLength;
+                    pos = capCenter + normal * tipRadius;
+                }
+                else
+                {
+                    // Cylindrical shaft sampling across proximal, middle, and distal phalanx shafts
+                    float distAlong = (float)rng.NextDouble() * digit.TotalCylinderLength;
+                    float theta = (float)(rng.NextDouble() * 2.0 * Math.PI - Math.PI);
+
+                    int segIdx = 0;
+                    float accum = 0f;
+                    for (int s = 0; s < digit.SegmentLengths.Length; s++)
                     {
-                        segIdx = s;
-                        break;
+                        if (distAlong <= accum + digit.SegmentLengths[s] || s == digit.SegmentLengths.Length - 1)
+                        {
+                            segIdx = s;
+                            break;
+                        }
+                        accum += digit.SegmentLengths[s];
                     }
-                    accum += digit.SegmentLengths[s];
+
+                    float localT = Math.Clamp((distAlong - accum) / digit.SegmentLengths[segIdx], 0f, 1f);
+                    bool isDistalPhalanx = (segIdx == digit.SegmentLengths.Length - 1);
+                    bool isDorsal = MathF.Abs(theta) > (MathF.PI * 0.56f);
+
+                    if (isDistalPhalanx && localT > 0.25f && MathF.Abs(theta) > (MathF.PI * 0.68f))
+                        continue;
+
+                    zone = isDorsal ? HandZone.DorsalFingers : digit.PalmarZones[segIdx];
+                    float r = digit.Radii[segIdx] + (digit.Radii[segIdx + 1] - digit.Radii[segIdx]) * localT;
+
+                    Vector3 spinePt = digit.BaseStart + axis * distAlong;
+                    normal = Vector3.Normalize(palmarOrtho * MathF.Cos(theta) + side * MathF.Sin(theta));
+                    pos = spinePt + normal * r;
                 }
 
-                float localT = Math.Clamp((distAlong - accum) / digit.SegmentLengths[segIdx], 0f, 1f);
-                bool isDistalPhalanx = (segIdx == digit.SegmentLengths.Length - 1);
-                bool isDorsal = MathF.Abs(theta) > (MathF.PI * 0.56f);
-
-                // Exclude fingernail bed on the dorsal surface of the distal phalanx
-                if (isDistalPhalanx && localT > 0.35f && MathF.Abs(theta) > (MathF.PI * 0.68f))
-                    continue;
-
-                HandZone zone = isDorsal ? HandZone.DorsalFingers : digit.PalmarZones[segIdx];
                 var param = PhysiologicalHandProfiles.GetParameters(zone);
                 float targetMm2 = (param.DensityUnitsPerCm2 / 100f) * densityScale;
-
-                float r = digit.Radii[segIdx] + (digit.Radii[segIdx + 1] - digit.Radii[segIdx]) * localT;
-                if (isDistalPhalanx && localT > 0.65f)
-                {
-                    float tipT = (localT - 0.65f) / 0.35f;
-                    r *= MathF.Sqrt(MathF.Max(0.06f, 1f - tipT * tipT * 0.90f));
-                }
-
-                float uCoord = distAlong;
-                float vCoord = theta * r;
                 float minSpacing = MathF.Sqrt(1f / targetMm2) * 0.88f;
 
-                if (!digitGrid.IsFarEnough(uCoord, vCoord, minSpacing))
+                if (!digitGrid.IsFarEnough(pos, minSpacing))
                     continue;
 
-                digitGrid.Add(uCoord, vCoord);
-
-                Vector3 spinePt = digit.BaseStart + axis * distAlong;
-                Vector3 normal = Vector3.Normalize(palmarOrtho * MathF.Cos(theta) + side * MathF.Sin(theta));
-                Vector3 pos = spinePt + normal * r;
-
+                digitGrid.Add(pos);
                 seeds.Add(new NeuronSeed(pos, normal, param));
             }
         }
@@ -299,39 +320,57 @@ public class ParametricHandSurface : IHandSurface
         foreach (var digit in _digits)
         {
             Vector3 rel = point - digit.BaseStart;
-            float distAlong = Math.Clamp(Vector3.Dot(rel, digit.Direction), 0f, digit.TotalLength);
+            float rawDistAlong = Vector3.Dot(rel, digit.Direction);
 
-            int segIdx = 0;
-            float accum = 0f;
-            for (int s = 0; s < digit.SegmentLengths.Length; s++)
+            if (rawDistAlong > digit.TotalCylinderLength)
             {
-                if (distAlong <= accum + digit.SegmentLengths[s] || s == digit.SegmentLengths.Length - 1)
+                // Project onto the distal hemispherical cap
+                Vector3 capCenter = digit.BaseStart + digit.Direction * digit.TotalCylinderLength;
+                Vector3 fromCap = point - capCenter;
+                Vector3 n = fromCap.LengthSquared() > 1e-6f ? Vector3.Normalize(fromCap) : digit.Direction;
+                if (Vector3.Dot(n, digit.Direction) < 0f)
+                    n = Vector3.Normalize(n - digit.Direction * Vector3.Dot(n, digit.Direction));
+
+                float tipR = digit.Radii[^1];
+                Vector3 candidate = capCenter + n * tipR;
+                float dSq = Vector3.DistanceSquared(point, candidate);
+                if (dSq < minDistSq)
                 {
-                    segIdx = s;
-                    break;
+                    minDistSq = dSq;
+                    bestPos = candidate;
+                    bestNormal = n;
                 }
-                accum += digit.SegmentLengths[s];
             }
-
-            float localT = Math.Clamp((distAlong - accum) / digit.SegmentLengths[segIdx], 0f, 1f);
-            float r = digit.Radii[segIdx] + (digit.Radii[segIdx + 1] - digit.Radii[segIdx]) * localT;
-            if (segIdx == digit.SegmentLengths.Length - 1 && localT > 0.65f)
+            else
             {
-                float tipT = (localT - 0.65f) / 0.35f;
-                r *= MathF.Sqrt(MathF.Max(0.06f, 1f - tipT * tipT * 0.90f));
-            }
+                float distAlong = Math.Clamp(rawDistAlong, 0f, digit.TotalCylinderLength);
+                int segIdx = 0;
+                float accum = 0f;
+                for (int s = 0; s < digit.SegmentLengths.Length; s++)
+                {
+                    if (distAlong <= accum + digit.SegmentLengths[s] || s == digit.SegmentLengths.Length - 1)
+                    {
+                        segIdx = s;
+                        break;
+                    }
+                    accum += digit.SegmentLengths[s];
+                }
 
-            Vector3 spinePt = digit.BaseStart + digit.Direction * distAlong;
-            Vector3 radial = point - spinePt;
-            Vector3 n = radial.LengthSquared() > 1e-6f ? Vector3.Normalize(radial) : Vector3.Normalize(hintNormal);
-            Vector3 candidate = spinePt + n * r;
+                float localT = Math.Clamp((distAlong - accum) / digit.SegmentLengths[segIdx], 0f, 1f);
+                float r = digit.Radii[segIdx] + (digit.Radii[segIdx + 1] - digit.Radii[segIdx]) * localT;
 
-            float dSq = Vector3.DistanceSquared(point, candidate);
-            if (dSq < minDistSq)
-            {
-                minDistSq = dSq;
-                bestPos = candidate;
-                bestNormal = n;
+                Vector3 spinePt = digit.BaseStart + digit.Direction * distAlong;
+                Vector3 radial = point - spinePt;
+                Vector3 n = radial.LengthSquared() > 1e-6f ? Vector3.Normalize(radial) : Vector3.Normalize(hintNormal);
+                Vector3 candidate = spinePt + n * r;
+
+                float dSq = Vector3.DistanceSquared(point, candidate);
+                if (dSq < minDistSq)
+                {
+                    minDistSq = dSq;
+                    bestPos = candidate;
+                    bestNormal = n;
+                }
             }
         }
 

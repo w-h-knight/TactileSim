@@ -5,9 +5,9 @@ using System.Numerics;
 namespace TactileSim;
 
 /// <summary>
-/// Multi-heminode Slowly Adapting Type I (SAI / Merkel cell-neurite) tactile afferent mapped in 3D space.
-/// Emits peripheral spikes at its heminodes; downstream nerve propagation and DRG T-junction filtering
-/// are handled by PeripheralNerve -> BrachialPlexus -> DorsalRootGanglion.
+/// Multi-heminode Slowly Adapting Type I (SAI / Merkel cell-neurite) tactile afferent mapped in 3D space,
+/// storing explicit 3D geometry for unmyelinated neurites, heminodes, myelinated sub-branches,
+/// and the main myelinated A-beta axon trunk running back to the wrist/DRG.
 /// </summary>
 public class SaiSensoryNeuron : ISensoryAfferent
 {
@@ -23,6 +23,11 @@ public class SaiSensoryNeuron : ISensoryAfferent
 
     public MerkelComplex[] Complexes;
     public Heminode[] Heminodes;
+
+    // Explicit 3D axon arbor polylines
+    public Vector3[][] UnmyelinatedNeuritePaths { get; } // Each path: [MerkelComplex -> SubEpidermalBend -> Heminode]
+    public Vector3[][] MyelinatedSubBranches { get; }   // Each path: [Heminode -> MidBranch -> TrunkMergePoint]
+    public Vector3[] MainAxonTrunkPath { get; }         // Path: [TrunkMergePoint -> ... -> Carpal Wrist]
 
     public List<float> PeripheralSpikeTimes { get; } = new();
     public List<float> CentralSpikeTimes { get; } = new();
@@ -48,6 +53,9 @@ public class SaiSensoryNeuron : ISensoryAfferent
         float skinBlurSigmaMm,
         MerkelComplex[] complexes,
         Heminode[] heminodes,
+        Vector3[][] unmyelinatedPaths,
+        Vector3[][] myelinatedSubBranches,
+        Vector3[] mainAxonTrunkPath,
         int seed)
     {
         Id = id;
@@ -58,6 +66,9 @@ public class SaiSensoryNeuron : ISensoryAfferent
         SkinBlurSigmaMm = skinBlurSigmaMm;
         Complexes = complexes;
         Heminodes = heminodes;
+        UnmyelinatedNeuritePaths = unmyelinatedPaths;
+        MyelinatedSubBranches = myelinatedSubBranches;
+        MainAxonTrunkPath = mainAxonTrunkPath;
         _rng = new Random(seed);
     }
 
@@ -104,7 +115,7 @@ public class SaiSensoryNeuron : ISensoryAfferent
 
             float iStatic = c.SynapticConductance * (0f - VRest);
 
-            // D. Passive cable attenuation to parent Heminode
+            // D. Passive cable attenuation computed from true 3D unmyelinated neurite length
             Heminodes[c.HeminodeIndex].AccumulatedCurrent += (iDynamic + iStatic) * c.Attenuation;
         }
 
@@ -144,13 +155,15 @@ public class SaiSensoryNeuron : ISensoryAfferent
             }
         }
 
+        // Antidromic reset delay calculated from actual 3D myelinated sub-branch path lengths
         if (firingHeminode != -1)
         {
+            float firingBranchDelay = Heminodes[firingHeminode].BranchDelayToTrunk;
             for (int h = 0; h < Heminodes.Length; h++)
             {
                 if (h != firingHeminode && Heminodes[h].PendingResetDelay < 0f)
                 {
-                    Heminodes[h].PendingResetDelay = 0.2f;
+                    Heminodes[h].PendingResetDelay = MathF.Max(0.05f, firingBranchDelay + Heminodes[h].BranchDelayToTrunk);
                 }
             }
         }
