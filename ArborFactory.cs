@@ -7,8 +7,9 @@ namespace TactileSim;
 /// <summary>
 /// Procedurally constructs 3D SAI sensory neuron populations across an IHandSurface,
 /// building explicit 3D unmyelinated terminal neurites (MerkelComplex -> Heminode),
-/// myelinated sub-branches (Heminode -> MainAxonMergePoint), and anatomically routed
-/// A-beta axon trunks traveling through the Median, Ulnar, and Radial digital nerve highways.
+/// myelinated sub-branches (Heminode -> MainAxonMergePoint), and anatomically accurate
+/// extra-osseous A-beta axon splines routing through subcutaneous soft-tissue planes
+/// (Median, Ulnar, and Radial trunks -> bilateral digital neurovascular bundles).
 /// </summary>
 public static class ArborFactory
 {
@@ -98,8 +99,8 @@ public static class ArborFactory
         var myelinatedSubBranches = new List<Vector3[]>();
         float maxRadiusFromCenter = 0.25f;
 
-        Vector3 proximalDir = Vector3.Normalize(
-            new Vector3(-center.X * 0.15f, -1.0f, 0f) - n * Vector3.Dot(new Vector3(-center.X * 0.15f, -1.0f, 0f), n));
+        Vector3 rawProx = new Vector3(-center.X * 0.15f, -1.0f, 0f);
+        Vector3 proximalDir = Vector3.Normalize(rawProx - n * Vector3.Dot(rawProx, n));
         Vector3 trunkMergePoint = center - n * 1.45f + proximalDir * MathF.Min(1.2f, arborRadiusMm * 0.5f);
 
         const float MyelinatedConductionVelocityMmPerMs = 55.0f;
@@ -177,10 +178,8 @@ public static class ArborFactory
             }
         }
 
-        // Build anatomically realistic nerve trunk routing:
-        // Wrist Portal (Carpal Tunnel / Guyon's Canal / Radial) -> Palmar Common Digital Nerve ->
-        // Bilateral Proper Digital Nerve along finger border -> Terminal Peel-Off -> TrunkMergePoint
-        var mainTrunkPath = BuildAnatomicalNerveTrunkPath(zone, trunkMergePoint, n, rng);
+        // Build multi-segment extra-osseous soft-tissue nerve splines
+        var mainTrunkPath = BuildExtraOsseousNerveSpline(zone, trunkMergePoint, n, rng);
 
         return new SaiSensoryNeuron(
             id: id,
@@ -197,7 +196,33 @@ public static class ArborFactory
             seed: seed);
     }
 
-    private static Vector3[] BuildAnatomicalNerveTrunkPath(
+    /// <summary>
+    /// Evaluates the subcutaneous soft-tissue Z coordinate at palmar or dorsal (x, y)
+    /// so nerves stay strictly superficial to the carpal and metacarpal bones (never intersecting Z ~ 0 bone core).
+    /// </summary>
+    private static float GetSubcutaneousPalmZ(float x, float y, bool isPalmar)
+    {
+        float t = Math.Clamp(y / 96f, 0f, 1f);
+        float palmarCup = -2.0f * MathF.Exp(-(MathF.Pow((x + 2f) / 18f, 2f) + MathF.Pow((y - 48f) / 20f, 2f)));
+        float thenarPad = 4.2f * MathF.Exp(-(MathF.Pow((x - 24f) / 14f, 2f) + MathF.Pow((y - 34f) / 20f, 2f)));
+        float hypothenarPad = 3.2f * MathF.Exp(-(MathF.Pow((x + 28f) / 11f, 2f) + MathF.Pow((y - 36f) / 22f, 2f)));
+        float distalRidge = 2.8f * MathF.Exp(-MathF.Pow((y - 84f) / 10f, 2f));
+        float halfThick = (11.2f - 2.4f * t);
+
+        if (isPalmar)
+        {
+            float surfaceZ = halfThick + palmarCup + thenarPad + hypothenarPad + distalRidge;
+            return MathF.Max(4.2f, surfaceZ - 2.4f); // ~2.4 mm beneath palmar skin, strictly above bone plane
+        }
+        else
+        {
+            float dorsalArch = 2.4f * MathF.Cos(Math.Clamp(x / 45f, -1f, 1f) * MathF.PI * 0.5f);
+            float surfaceZ = -halfThick - dorsalArch;
+            return MathF.Min(-4.2f, surfaceZ + 2.0f); // ~2.0 mm beneath dorsal skin, strictly dorsal to metacarpals
+        }
+    }
+
+    private static Vector3[] BuildExtraOsseousNerveSpline(
         HandZone zone,
         Vector3 trunkMergePoint,
         Vector3 surfaceNormal,
@@ -205,78 +230,145 @@ public static class ArborFactory
     {
         var (nerveType, _) = PeripheralNerve.MapAnatomyToNerveAndDrg(zone, trunkMergePoint);
 
-        // Tight bundle jitter (~0.35 mm) so parallel axons form visible anatomical nerve trunks
-        float jx = ((float)rng.NextDouble() - 0.5f) * 0.7f;
-        float jz = ((float)rng.NextDouble() - 0.5f) * 0.7f;
+        // Tight bundle jitter (~0.30 mm) so axons form cohesive anatomical trunks
+        float jx = ((float)rng.NextDouble() - 0.5f) * 0.6f;
+        float jz = ((float)rng.NextDouble() - 0.5f) * 0.6f;
 
-        // 1. Wrist entry portal coordinates (Y = 0)
+        // 1. Extra-osseous wrist entry portals (Y = 0)
+        // Median: Carpal tunnel (palmar to carpal bones, Z ~ +5.5 mm)
+        // Ulnar: Guyon's canal (palmar-ulnar to hamate, Z ~ +5.2 mm)
+        // Radial: Dorsal-radial wrist over anatomical snuffbox (Z ~ -5.5 mm)
         Vector3 wristPortal = nerveType switch
         {
-            PeripheralNerveType.Median => new Vector3(2.0f + jx, 0f, 3.2f + jz),   // Carpal tunnel
-            PeripheralNerveType.Ulnar  => new Vector3(-22.0f + jx, 0f, 3.0f + jz), // Guyon's canal
-            PeripheralNerveType.Radial => new Vector3(24.0f + jx, 0f, -4.5f + jz), // Dorsal-radial wrist
-            _ => new Vector3(jx, 0f, 2.0f + jz)
+            PeripheralNerveType.Median => new Vector3(2.0f + jx, 0f, 5.5f + jz),
+            PeripheralNerveType.Ulnar  => new Vector3(-22.0f + jx, 0f, 5.2f + jz),
+            PeripheralNerveType.Radial => new Vector3(25.0f + jx, 0f, -5.5f + jz),
+            _ => new Vector3(jx, 0f, 5.0f + jz)
         };
 
-        // 2. Digit-specific routing along bilateral proper digital nerves
-        if (TryGetDigitAxis(zone, trunkMergePoint, out Vector3 baseStart, out Vector3 axis, out float halfWidth))
+        // 2. Digit-specific routing: Circumferential neurovascular bundle + Inter-metacarpal web channel
+        if (TryGetDigitSpecs(zone, trunkMergePoint, out Vector3 baseStart, out Vector3 axis, out float baseR, out float tipR, out float totalLen, out float webSpaceX))
         {
             Vector3 upPalmar = Vector3.UnitZ;
-            Vector3 radialSide = Vector3.Normalize(Vector3.Cross(upPalmar, axis)); // +X radial border of finger
+            Vector3 radialSide = Vector3.Normalize(Vector3.Cross(upPalmar, axis));
+            Vector3 palmarOrtho = Vector3.Normalize(Vector3.Cross(axis, radialSide));
 
-            // Choose radial (+1) or ulnar (-1) proper digital nerve running along the side of the finger
-            float sideSign = Vector3.Dot(trunkMergePoint - baseStart, radialSide) >= 0f ? 1f : -1f;
-            float zOffset = (nerveType == PeripheralNerveType.Radial) ? -2.8f : 2.6f;
+            Vector3 rel = trunkMergePoint - baseStart;
+            float sideSign = Vector3.Dot(rel, radialSide) >= 0f ? 1f : -1f;
+            bool isDorsalFiber = (nerveType == PeripheralNerveType.Radial);
 
-            // Base of finger (MCP web space) and terminal peel-off point along the digital nerve
-            Vector3 mcpNode = baseStart + radialSide * (sideSign * halfWidth) + new Vector3(jx, -5f, zOffset + jz);
-            float distAlong = Math.Clamp(Vector3.Dot(trunkMergePoint - baseStart, axis), 2f, 68f);
+            // Neurovascular bundle angular position around the phalanx bone:
+            // Palmar proper digital nerves sit at ~4 o'clock / 8 o'clock (58 deg from palmar midline)
+            // Dorsal digital nerves sit at ~2 o'clock / 10 o'clock (128 deg from palmar midline)
+            float bundleAngle = isDorsalFiber ? sideSign * 2.23f : sideSign * 1.02f;
+            Vector3 radialDir = Vector3.Normalize(palmarOrtho * MathF.Cos(bundleAngle) + radialSide * MathF.Sin(bundleAngle));
 
-            // Mid-digit waypoint + terminal peel-off point ~4 mm proximal to the neuron's merge point
-            float peelOffDist = MathF.Max(0f, distAlong - 4.0f);
-            Vector3 peelOffNode = baseStart + axis * peelOffDist + radialSide * (sideSign * (halfWidth * 0.85f)) + new Vector3(jx * 0.5f, 0f, zOffset * 0.85f + jz * 0.5f);
-            Vector3 midDigitNode = Vector3.Lerp(mcpNode, peelOffNode, 0.5f);
+            float distAlong = Math.Clamp(Vector3.Dot(rel, axis), 1.5f, totalLen);
+            float peelOffDist = MathF.Max(0.5f, distAlong - 3.5f);
 
-            // Common palmar digital nerve waypoint in mid-palm
-            Vector3 midPalmNode = Vector3.Lerp(wristPortal, mcpNode, 0.48f);
+            var path = new List<Vector3>(14) { trunkMergePoint };
 
-            // Return ordered distally from TrunkMergePoint -> PeelOff -> MidDigit -> MCP -> MidPalm -> Wrist
-            return new[]
+            // A. Wrap around the finger circumference first so terminal peel-off hugs the dermis rather than cutting through bone
+            float localRAtPeel = (baseR + (tipR - baseR) * Math.Clamp(peelOffDist / totalLen, 0f, 1f)) - 1.5f;
+            Vector3 peelSpine = baseStart + axis * peelOffDist;
+            Vector3 currentRadial = Vector3.Normalize(trunkMergePoint - peelSpine);
+            if (currentRadial.LengthSquared() < 1e-4f) currentRadial = radialDir;
+
+            for (int arcStep = 1; arcStep <= 2; arcStep++)
             {
-                trunkMergePoint,
-                peelOffNode,
-                midDigitNode,
-                mcpNode,
-                midPalmNode,
-                wristPortal
-            };
+                float frac = arcStep / 3f;
+                Vector3 interpDir = Vector3.Normalize(Vector3.Lerp(currentRadial, radialDir, frac));
+                path.Add(peelSpine + interpDir * localRAtPeel + new Vector3(jx * 0.4f, 0f, jz * 0.4f));
+            }
+
+            // B. Multi-segment longitudinal digital nerve spline along the side of the finger down to MCP web space
+            int digitSegments = Math.Max(2, (int)MathF.Ceiling(peelOffDist / 12f));
+            for (int s = 0; s <= digitSegments; s++)
+            {
+                float d = peelOffDist * (1f - (float)s / digitSegments);
+                float rHere = (baseR + (tipR - baseR) * Math.Clamp(d / totalLen, 0f, 1f)) - 1.5f;
+                Vector3 spinePt = baseStart + axis * d;
+                path.Add(spinePt + radialDir * rHere + new Vector3(jx * 0.5f, 0f, jz * 0.5f));
+            }
+
+            // C. Inter-metacarpal palmar or dorsal soft-tissue spline from MCP web space to Wrist Portal
+            bool isPalmarPlane = !isDorsalFiber;
+            if (zone == HandZone.ThumbDistalPad || zone == HandZone.ThumbProximal)
+            {
+                // Princeps pollicis / thenar curve around the 1st metacarpal
+                Vector3 mcpThumb = new Vector3(33f + jx, 42f, GetSubcutaneousPalmZ(33f, 42f, true) + jz);
+                Vector3 midThenar = new Vector3(20f + jx, 26f, GetSubcutaneousPalmZ(20f, 26f, true) + jz);
+                Vector3 carpalExit = new Vector3(8f + jx, 12f, GetSubcutaneousPalmZ(8f, 12f, true) + jz);
+                path.Add(mcpThumb);
+                path.Add(midThenar);
+                path.Add(carpalExit);
+            }
+            else if (zone == HandZone.DorsalFingers && trunkMergePoint.X > 34f && trunkMergePoint.Y < 85f)
+            {
+                // Dorsal thumb radial branch over anatomical snuffbox
+                Vector3 dorsalThumbBase = new Vector3(34f + jx, 42f, GetSubcutaneousPalmZ(34f, 42f, false) + jz);
+                Vector3 snuffbox = new Vector3(30f + jx, 20f, GetSubcutaneousPalmZ(30f, 20f, false) + jz);
+                path.Add(dorsalThumbBase);
+                path.Add(snuffbox);
+            }
+            else
+            {
+                // Route through inter-metacarpal web channel (between bones) down to wrist portal
+                int palmSteps = 4;
+                Vector3 webEntry = new Vector3(webSpaceX + jx, 82f, GetSubcutaneousPalmZ(webSpaceX, 82f, isPalmarPlane) + jz);
+                path.Add(webEntry);
+
+                for (int p = 1; p < palmSteps; p++)
+                {
+                    float t = (float)p / palmSteps;
+                    // Smooth S-curve from web space to wrist portal
+                    float smoothT = t * t * (3f - 2f * t);
+                    float px = webSpaceX + (wristPortal.X - webSpaceX) * smoothT + jx;
+                    float py = 82f * (1f - t);
+                    float pz = GetSubcutaneousPalmZ(px, py, isPalmarPlane) + jz;
+                    path.Add(new Vector3(px, py, pz));
+                }
+            }
+
+            path.Add(wristPortal);
+            return path.ToArray();
         }
 
-        // 3. Palmar & Dorsal Hand territories (branch directly off superficial palmar/dorsal arches)
-        Vector3 palmarBranchRoot = nerveType switch
-        {
-            PeripheralNerveType.Median => new Vector3(4.0f + jx, 34f, 4.0f + jz),
-            PeripheralNerveType.Ulnar  => new Vector3(-20.0f + jx, 32f, 3.8f + jz),
-            PeripheralNerveType.Radial => new Vector3(12.0f + jx, 36f, -5.5f + jz),
-            _ => new Vector3(jx, 34f, 3.0f + jz)
-        };
+        // 3. Palmar & Dorsal Hand territories (superficial subcutaneous arches above/below metacarpals)
+        bool isPalmar = (nerveType != PeripheralNerveType.Radial);
+        var palmPath = new List<Vector3>(6) { trunkMergePoint };
 
-        Vector3 terminalApproach = Vector3.Lerp(palmarBranchRoot, trunkMergePoint, 0.72f);
-        return new[]
+        // Step straight inward into the superficial subcutaneous plane before turning proximally
+        Vector3 subqEntry = new Vector3(
+            trunkMergePoint.X,
+            trunkMergePoint.Y,
+            GetSubcutaneousPalmZ(trunkMergePoint.X, trunkMergePoint.Y, isPalmar) + jz);
+        palmPath.Add(subqEntry);
+
+        int archSteps = 3;
+        for (int s = 1; s < archSteps; s++)
         {
-            trunkMergePoint,
-            terminalApproach,
-            palmarBranchRoot,
-            wristPortal
-        };
+            float t = (float)s / archSteps;
+            float smoothT = t * t * (3f - 2f * t);
+            float px = subqEntry.X + (wristPortal.X - subqEntry.X) * smoothT + jx;
+            float py = subqEntry.Y * (1f - t);
+            float pz = GetSubcutaneousPalmZ(px, py, isPalmar) + jz;
+            palmPath.Add(new Vector3(px, py, pz));
+        }
+
+        palmPath.Add(wristPortal);
+        return palmPath.ToArray();
     }
 
-    private static bool TryGetDigitAxis(
+    private static bool TryGetDigitSpecs(
         HandZone zone,
         Vector3 pos,
         out Vector3 baseStart,
         out Vector3 axis,
-        out float lateralOffsetMm)
+        out float baseRadius,
+        out float tipRadius,
+        out float totalLength,
+        out float webSpaceX)
     {
         switch (zone)
         {
@@ -284,7 +376,7 @@ public static class ArborFactory
             case HandZone.ThumbProximal:
                 baseStart = new Vector3(36f, 44f, 2f);
                 axis = Vector3.Normalize(new Vector3(0.56f, 0.81f, 0.14f));
-                lateralOffsetMm = 7.2f;
+                baseRadius = 11.2f; tipRadius = 8.6f; totalLength = 43f; webSpaceX = 32f;
                 return true;
 
             case HandZone.IndexDistalPad:
@@ -292,7 +384,8 @@ public static class ArborFactory
             case HandZone.IndexProximal:
                 baseStart = new Vector3(26f, 92f, 0f);
                 axis = Vector3.Normalize(new Vector3(0.05f, 1.0f, 0.0f));
-                lateralOffsetMm = 6.4f;
+                baseRadius = 9.5f; tipRadius = 6.8f; totalLength = 64f;
+                webSpaceX = pos.X >= 26f ? 30f : 17f; // Radial border or 2nd web space
                 return true;
 
             case HandZone.MiddleDistalPad:
@@ -300,7 +393,8 @@ public static class ArborFactory
             case HandZone.MiddleProximal:
                 baseStart = new Vector3(7f, 95f, 0f);
                 axis = new Vector3(0f, 1f, 0f);
-                lateralOffsetMm = 6.6f;
+                baseRadius = 9.8f; tipRadius = 7.0f; totalLength = 71f;
+                webSpaceX = pos.X >= 7f ? 17f : -2.5f; // 2nd or 3rd web space
                 return true;
 
             case HandZone.RingDistalPad:
@@ -308,7 +402,8 @@ public static class ArborFactory
             case HandZone.RingProximal:
                 baseStart = new Vector3(-12f, 92f, 0f);
                 axis = Vector3.Normalize(new Vector3(-0.04f, 1.0f, 0.0f));
-                lateralOffsetMm = 6.2f;
+                baseRadius = 9.2f; tipRadius = 6.5f; totalLength = 66f;
+                webSpaceX = pos.X >= -12f ? -2.5f : -21f; // 3rd or 4th web space
                 return true;
 
             case HandZone.PinkyDistalPad:
@@ -316,48 +411,48 @@ public static class ArborFactory
             case HandZone.PinkyProximal:
                 baseStart = new Vector3(-30f, 86f, 0f);
                 axis = Vector3.Normalize(new Vector3(-0.09f, 1.0f, 0.0f));
-                lateralOffsetMm = 5.4f;
+                baseRadius = 8.0f; tipRadius = 5.6f; totalLength = 52f;
+                webSpaceX = pos.X >= -30f ? -21f : -33f; // 4th web space or ulnar border
                 return true;
 
             case HandZone.DorsalFingers:
-                // Match dorsal finger point to nearest digit axis
                 if (pos.X > 34f && pos.Y < 85f)
                 {
                     baseStart = new Vector3(36f, 44f, 2f);
                     axis = Vector3.Normalize(new Vector3(0.56f, 0.81f, 0.14f));
-                    lateralOffsetMm = 7.0f;
+                    baseRadius = 11.2f; tipRadius = 8.6f; totalLength = 43f; webSpaceX = 32f;
                     return true;
                 }
                 if (pos.X > 16f)
                 {
                     baseStart = new Vector3(26f, 92f, 0f);
                     axis = Vector3.Normalize(new Vector3(0.05f, 1.0f, 0.0f));
-                    lateralOffsetMm = 6.2f;
+                    baseRadius = 9.5f; tipRadius = 6.8f; totalLength = 64f; webSpaceX = pos.X >= 26f ? 30f : 17f;
                     return true;
                 }
                 if (pos.X > -3f)
                 {
                     baseStart = new Vector3(7f, 95f, 0f);
                     axis = new Vector3(0f, 1f, 0f);
-                    lateralOffsetMm = 6.4f;
+                    baseRadius = 9.8f; tipRadius = 7.0f; totalLength = 71f; webSpaceX = pos.X >= 7f ? 17f : -2.5f;
                     return true;
                 }
                 if (pos.X > -21f)
                 {
                     baseStart = new Vector3(-12f, 92f, 0f);
                     axis = Vector3.Normalize(new Vector3(-0.04f, 1.0f, 0.0f));
-                    lateralOffsetMm = 6.0f;
+                    baseRadius = 9.2f; tipRadius = 6.5f; totalLength = 66f; webSpaceX = pos.X >= -12f ? -2.5f : -21f;
                     return true;
                 }
                 baseStart = new Vector3(-30f, 86f, 0f);
                 axis = Vector3.Normalize(new Vector3(-0.09f, 1.0f, 0.0f));
-                lateralOffsetMm = 5.2f;
+                baseRadius = 8.0f; tipRadius = 5.6f; totalLength = 52f; webSpaceX = pos.X >= -30f ? -21f : -33f;
                 return true;
 
             default:
                 baseStart = Vector3.Zero;
                 axis = Vector3.UnitY;
-                lateralOffsetMm = 0f;
+                baseRadius = tipRadius = totalLength = webSpaceX = 0f;
                 return false;
         }
     }
