@@ -8,63 +8,94 @@ namespace TactileSim;
 
 /// <summary>
 /// Generates a self-contained, interactive 3D HTML visualizer (using Plotly.js)
-/// from the generated SAI sensory neuron and Merkel complex population.
+/// displaying both the SAI Neuron Centers and the full Merkel Cell-Neurite Receptor Cloud
+/// so receptive-field coverage and interlocking arbors are clearly visible.
 /// </summary>
 public static class HandVisualizer
 {
     public static string ExportInteractiveHtml(
         List<SaiSensoryNeuron> neurons,
         string outputHtmlPath,
-        int maxComplexesToRender = 25000)
+        int maxComplexesToRender = 75000)
     {
         var sb = new StringBuilder();
 
-        // Group neurons by HandZone so each anatomical region gets its own toggleable 3D trace
         var zoneGroups = neurons
             .GroupBy(n => n.Zone)
             .OrderByDescending(g => g.Count())
             .ToList();
 
-        // Color palette highlighting the stepped density gradient from Fingertips -> Phalanges -> Palm
         string GetZoneColor(HandZone zone) => zone switch
         {
             HandZone.ThumbDistalPad or HandZone.IndexDistalPad or HandZone.MiddleDistalPad
-                or HandZone.RingDistalPad or HandZone.PinkyDistalPad => "#FF3B30", // Bright Coral/Red (High density)
+                or HandZone.RingDistalPad or HandZone.PinkyDistalPad => "#FF3B30",
             HandZone.IndexMiddle or HandZone.MiddleMiddle or HandZone.RingMiddle
-                or HandZone.PinkyMiddle => "#FF9500",                              // Amber/Orange (Medium-high)
+                or HandZone.PinkyMiddle => "#FF9500",
             HandZone.ThumbProximal or HandZone.IndexProximal or HandZone.MiddleProximal
-                or HandZone.RingProximal or HandZone.PinkyProximal => "#34C759",   // Emerald Green (Medium)
-            HandZone.PalmDistal or HandZone.PalmThenar or HandZone.PalmHypothenar => "#007AFF", // Ocean Blue (Low-medium)
-            HandZone.PalmCentral => "#AF52DE",                                     // Purple (Lowest density)
+                or HandZone.RingProximal or HandZone.PinkyProximal => "#34C759",
+            HandZone.PalmDistal or HandZone.PalmThenar or HandZone.PalmHypothenar => "#007AFF",
+            HandZone.PalmCentral => "#AF52DE",
+            HandZone.DorsalFingers => "#5AC8FA",
+            HandZone.DorsalHand => "#64D2FF",
             _ => "#8E8E93"
         };
 
-        sb.AppendLine("""
+        int totalComplexes = neurons.Sum(n => n.Complexes.Length);
+
+        sb.AppendLine($$"""
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
-<title>TactileSim - 3D Human Right Hand SAI Map</title>
+<title>TactileSim - Full 3D Human Right Hand SAI Map</title>
 <script src="https://cdn.plot.ly/plotly-2.32.0.min.js"></script>
 <style>
   body { margin: 0; background-color: #111318; color: #e6e8ec; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
   #header { padding: 12px 20px; background: #1a1d24; border-bottom: 1px solid #2c313c; display: flex; justify-content: space-between; align-items: center; }
-  #header h1 { margin: 0; font-size: 18px; font-weight: 600; }
+  #header h1 { margin: 0; font-size: 17px; font-weight: 600; }
   #header span { font-size: 13px; color: #9aa0ac; }
   #plot { width: 100vw; height: calc(100vh - 52px); }
 </style>
 </head>
 <body>
 <div id="header">
-  <h1>TactileSim: 3D Palmar Right-Hand SAI Sensory Map</h1>
-  <span>Drag to Rotate &bull; Scroll to Zoom &bull; Right-Drag to Pan &bull; Click Legend to Toggle Regions</span>
+  <h1>TactileSim: 360&deg; 3D Right-Hand SAI Map ({{neurons.Count:N0}} Neurons &bull; {{totalComplexes:N0}} Merkel Complexes)</h1>
+  <span>Drag to Rotate &bull; Scroll to Zoom &bull; Click Legend to Toggle Merkel Cloud or Zones</span>
 </div>
 <div id="plot"></div>
 <script>
 const traces = [
 """);
 
-        // 1. Add one 3D scatter trace per anatomical HandZone for Neuron Centers
+        // 1. Render Merkel Cell-Neurite Receptor Cloud FIRST (visible by default) so receptive-field coverage is clear
+        var allComplexes = neurons.SelectMany(n => n.Complexes.Select(c => (n.Id, n.Zone, c))).ToList();
+        int step = Math.Max(1, allComplexes.Count / maxComplexesToRender);
+
+        var cxList = new List<string>();
+        var cyList = new List<string>();
+        var czList = new List<string>();
+
+        for (int i = 0; i < allComplexes.Count; i += step)
+        {
+            var pos = allComplexes[i].c.Position;
+            cxList.Add(pos.X.ToString("F2"));
+            cyList.Add(pos.Y.ToString("F2"));
+            czList.Add(pos.Z.ToString("F2"));
+        }
+
+        sb.AppendLine("  {");
+        sb.AppendLine($"    name: 'Merkel Receptor Cloud ({cxList.Count:N0} of {totalComplexes:N0} complexes)',");
+        sb.AppendLine("    type: 'scatter3d',");
+        sb.AppendLine("    mode: 'markers',");
+        sb.AppendLine("    visible: true,");
+        sb.AppendLine($"    x: [{string.Join(",", cxList)}],");
+        sb.AppendLine($"    y: [{string.Join(",", cyList)}],");
+        sb.AppendLine($"    z: [{string.Join(",", czList)}],");
+        sb.AppendLine("    hoverinfo: 'skip',");
+        sb.AppendLine("    marker: { size: 1.5, color: '#FFD60A', opacity: 0.35 }");
+        sb.AppendLine("  },");
+
+        // 2. Render SAI Neuron Arbor Centers grouped by anatomical HandZone
         foreach (var group in zoneGroups)
         {
             var xList = new List<string>();
@@ -90,37 +121,9 @@ const traces = [
             sb.AppendLine($"    z: [{string.Join(",", zList)}],");
             sb.AppendLine($"    text: [{string.Join(",", textList)}],");
             sb.AppendLine("    hoverinfo: 'text',");
-            sb.AppendLine($"    marker: {{ size: 3.2, color: '{color}', opacity: 0.88 }}");
+            sb.AppendLine($"    marker: {{ size: 3.1, color: '{color}', opacity: 0.92 }}");
             sb.AppendLine("  },");
         }
-
-        // 2. Add a toggleable overlay trace for Merkel Cell-Neurite Complexes (subsampled if > maxComplexesToRender)
-        var allComplexes = neurons.SelectMany(n => n.Complexes.Select(c => (n.Id, n.Zone, c))).ToList();
-        int step = Math.Max(1, allComplexes.Count / maxComplexesToRender);
-
-        var cxList = new List<string>();
-        var cyList = new List<string>();
-        var czList = new List<string>();
-
-        for (int i = 0; i < allComplexes.Count; i += step)
-        {
-            var pos = allComplexes[i].c.Position;
-            cxList.Add(pos.X.ToString("F2"));
-            cyList.Add(pos.Y.ToString("F2"));
-            czList.Add(pos.Z.ToString("F2"));
-        }
-
-        sb.AppendLine("  {");
-        sb.AppendLine($"    name: 'Merkel Complexes (1:{step} sample, {cxList.Count:N0} pts)',");
-        sb.AppendLine("    type: 'scatter3d',");
-        sb.AppendLine("    mode: 'markers',");
-        sb.AppendLine("    visible: 'legendonly',");
-        sb.AppendLine($"    x: [{string.Join(",", cxList)}],");
-        sb.AppendLine($"    y: [{string.Join(",", cyList)}],");
-        sb.AppendLine($"    z: [{string.Join(",", czList)}],");
-        sb.AppendLine("    hoverinfo: 'skip',");
-        sb.AppendLine("    marker: { size: 1.4, color: '#FFD60A', opacity: 0.45 }");
-        sb.AppendLine("  }");
 
         sb.AppendLine("""
 ];
@@ -139,9 +142,9 @@ const layout = {
     aspectmode: 'data',
     xaxis: { title: 'X: Radial (+Thumb) [mm]', color: '#9aa0ac', gridcolor: '#252932', zerolinecolor: '#3a404e' },
     yaxis: { title: 'Y: Distal (+Fingertips) [mm]', color: '#9aa0ac', gridcolor: '#252932', zerolinecolor: '#3a404e' },
-    zaxis: { title: 'Z: Palmar (+Volar) [mm]', color: '#9aa0ac', gridcolor: '#252932', zerolinecolor: '#3a404e' },
+    zaxis: { title: 'Z: Palmar (+Palm / -Back) [mm]', color: '#9aa0ac', gridcolor: '#252932', zerolinecolor: '#3a404e' },
     camera: {
-      eye: { x: 0.0, y: -0.35, z: 2.1 },
+      eye: { x: 0.45, y: -0.45, z: 1.95 },
       up: { x: 0, y: 1, z: 0 }
     }
   }

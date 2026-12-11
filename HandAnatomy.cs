@@ -6,6 +6,7 @@ namespace TactileSim;
 
 public enum HandZone
 {
+    // Palmar (Glabrous) Zones
     ThumbDistalPad,
     ThumbProximal,
     IndexDistalPad,
@@ -23,7 +24,11 @@ public enum HandZone
     PalmDistal,       // Palmar pad under knuckles
     PalmThenar,       // Thumb base muscular pad
     PalmHypothenar,   // Pinky side muscular pad
-    PalmCentral       // Hollow center of the palm
+    PalmCentral,      // Hollow center of the palm
+
+    // Dorsal (Hairy) Zones - Touch Dome organization
+    DorsalFingers,    // Backs of fingers & thumb (excluding nail beds)
+    DorsalHand        // Back of the hand (metacarpal region)
 }
 
 public readonly record struct RegionParameters(
@@ -31,7 +36,8 @@ public readonly record struct RegionParameters(
     float DensityUnitsPerCm2,
     float ArborRadiusMm,
     float SkinBlurSigmaMm,
-    int[] HeminodeClusterSizes
+    int[] HeminodeClusterSizes,
+    bool IsTouchDome = false
 );
 
 public readonly record struct NeuronSeed(
@@ -52,7 +58,6 @@ public interface IHandSurface
 
 public static class PhysiologicalHandProfiles
 {
-    // Stepped physiological parameters matching human microneurography gradients
     public static RegionParameters GetParameters(HandZone zone) => zone switch
     {
         HandZone.ThumbDistalPad or HandZone.IndexDistalPad or HandZone.MiddleDistalPad
@@ -76,6 +81,15 @@ public static class PhysiologicalHandProfiles
         HandZone.PalmCentral =>
             new RegionParameters(zone, DensityUnitsPerCm2: 9f, ArborRadiusMm: 3.80f, SkinBlurSigmaMm: 3.5f,
                 HeminodeClusterSizes: new[] { 5, 4, 3, 2 }),
+
+        // Dorsal hairy skin: lower density (~5-8 units/cm^2) with tight ~0.32-0.35 mm Touch Domes
+        HandZone.DorsalFingers =>
+            new RegionParameters(zone, DensityUnitsPerCm2: 8f, ArborRadiusMm: 0.32f, SkinBlurSigmaMm: 2.2f,
+                HeminodeClusterSizes: new[] { 12, 8, 6, 4 }, IsTouchDome: true),
+
+        HandZone.DorsalHand =>
+            new RegionParameters(zone, DensityUnitsPerCm2: 5f, ArborRadiusMm: 0.35f, SkinBlurSigmaMm: 2.6f,
+                HeminodeClusterSizes: new[] { 12, 8, 6, 4 }, IsTouchDome: true),
 
         _ => throw new ArgumentOutOfRangeException(nameof(zone))
     };

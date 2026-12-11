@@ -12,165 +12,145 @@ class Program
 {
     static void Main()
     {
-        Console.WriteLine("=== 3D Human Right Hand SAI Population Generator ===");
+        Console.WriteLine("=== TactileSim: Full 3D Right Hand -> Peripheral Nerves -> Brachial Plexus -> DRG ===");
         var sw = Stopwatch.StartNew();
 
-        // 1. Instantiate the Parametric 3D Right Hand Surface (implements IHandSurface)
-        IHandSurface rightHand = new ParametricHandSurface();
-
-        // 2. Generate the full anatomical SAI neuron population across all palmar regions
-        List<SaiSensoryNeuron> neurons = ArborFactory.BuildHandPopulation(
-            surface: rightHand,
-            masterSeed: 42,
-            densityScale: 1.0f
-        );
+        // 1. Build 360-degree 3D Right Hand SAI population
+        IHandSurface handSurface = new ParametricHandSurface();
+        var neurons = ArborFactory.BuildHandPopulation(handSurface, densityScale: 1.0f, masterSeed: 42);
         sw.Stop();
 
-        int totalComplexes = neurons.Sum(n => n.Complexes.Length);
         int totalHeminodes = neurons.Sum(n => n.Heminodes.Length);
-
+        int totalComplexes = neurons.Sum(n => n.Complexes.Length);
         Console.WriteLine($"Generated 3D Right Hand SAI Map in {sw.ElapsedMilliseconds} ms:");
         Console.WriteLine($"  * Total SAI Sensory Neurons:  {neurons.Count:N0}");
         Console.WriteLine($"  * Total Heminodes:            {totalHeminodes:N0}");
-        Console.WriteLine($"  * Total Merkel Complexes:     {totalComplexes:N0}\n");
+        Console.WriteLine($"  * Total Merkel Complexes:     {totalComplexes:N0}");
 
-        // 3. Print Regional Breakdown
-        Console.WriteLine("Anatomical Region Breakdown:");
-        Console.WriteLine($"{"Region",-18} | {"Neurons",8} | {"Complexes",10} | {"Avg Arbor Radius",16}");
-        Console.WriteLine(new string('-', 62));
-
-        var grouped = neurons
-            .GroupBy(n => n.Zone)
-            .OrderByDescending(g => g.Count());
-
-        foreach (var group in grouped)
+        // 2. Initialize Peripheral Nerves (Median, Ulnar, Radial) & DRGs (C6, C7, C8, T1)
+        var nerves = new Dictionary<PeripheralNerveType, PeripheralNerve>
         {
-            float avgRadius = group.Average(n => n.BoundingRadiusMm);
-            int compCount = group.Sum(n => n.Complexes.Length);
-            Console.WriteLine($"{group.Key,-18} | {group.Count(),8:N0} | {compCount,10:N0} | {avgRadius,13:F2} mm");
+            [PeripheralNerveType.Median] = new PeripheralNerve(PeripheralNerve.CreateDefaultConfig(PeripheralNerveType.Median), 101),
+            [PeripheralNerveType.Ulnar]  = new PeripheralNerve(PeripheralNerve.CreateDefaultConfig(PeripheralNerveType.Ulnar),  102),
+            [PeripheralNerveType.Radial] = new PeripheralNerve(PeripheralNerve.CreateDefaultConfig(PeripheralNerveType.Radial), 103)
+        };
+
+        var drgs = new Dictionary<DrgLevel, DorsalRootGanglion>
+        {
+            [DrgLevel.C6] = new DorsalRootGanglion(DrgLevel.C6, 201),
+            [DrgLevel.C7] = new DorsalRootGanglion(DrgLevel.C7, 202),
+            [DrgLevel.C8] = new DorsalRootGanglion(DrgLevel.C8, 203),
+            [DrgLevel.T1] = new DorsalRootGanglion(DrgLevel.T1, 204)
+        };
+
+        var plexus = new BrachialPlexus(drgs);
+
+        // Route every neuron through its anatomical Peripheral Nerve and register its soma in its single home DRG
+        foreach (var n in neurons)
+        {
+            var (nerveType, drgLevel) = PeripheralNerve.MapAnatomyToNerveAndDrg(n.Zone, n.Center);
+            nerves[nerveType].AssignAfferent(n, drgLevel);
+            drgs[drgLevel].RegisterNeuron(n);
         }
 
-        // 4. Export 3D CSVs & Interactive 3D HTML Map
+        Console.WriteLine("Anatomical Nerve & DRG Routing Distribution:");
+        foreach (var kv in nerves)
+        {
+            int count = kv.Value.Fascicles.Sum(f => f.Axons.Count);
+            Console.WriteLine($"  * {kv.Key,-8} Nerve: {count,5:N0} axons across {kv.Value.Fascicles.Count} fascicles");
+        }
+        foreach (var kv in drgs)
+        {
+            Console.WriteLine($"  * {kv.Key,-8} DRG:   {kv.Value.NeuronCount,5:N0} pseudounipolar somata");
+        }
+
+        // Optional: Add a FocalCompressionZone on the Median nerve to simulate Carpal Tunnel entrapment
+        // nerves[PeripheralNerveType.Median].CompressionZones.Add(new FocalCompressionZone { Name = "Carpal Tunnel", Severity = 0.0f });
+
+        // 3. Export interactive 3D HTML visualizer
         string outDir = AppContext.BaseDirectory;
-        string neuronMapPath = Path.Combine(outDir, "right_hand_sai_neurons_3d.csv");
-        string complexMapPath = Path.Combine(outDir, "right_hand_merkel_complexes_3d.csv");
-        string htmlMapPath = Path.Combine(outDir, "right_hand_3d_map.html");
+        string htmlPath = Path.Combine(outDir, "right_hand_3d_map.html");
+        HandVisualizer.ExportInteractiveHtml(neurons, htmlPath);
+        Console.WriteLine($"Exported interactive 3D HTML map:  {htmlPath}");
 
-        ExportNeuronMapCsv(neurons, neuronMapPath);
-        ExportComplexMapCsv(neurons, complexMapPath);
-        HandVisualizer.ExportInteractiveHtml(neurons, htmlMapPath);
-
-        Console.WriteLine($"\nExported Interactive 3D Hand Visualizer:\n  {htmlMapPath}");
-
-        // Automatically open the 3D visualizer in your default web browser
         try
         {
-            Process.Start(new ProcessStartInfo(htmlMapPath) { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo(htmlPath) { UseShellExecute = true });
         }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"(Could not auto-launch browser: {ex.Message})");
-        }
+        catch { }
 
-        // 5. Run 500 ms 3D Probe Benchmark on Index Fingertip Pad
-        RunIndexFingertipProbeTest(neurons);
-    }
-
-    static void ExportNeuronMapCsv(List<SaiSensoryNeuron> neurons, string path)
-    {
-        var lines = new List<string>(neurons.Count + 1)
-        {
-            "NeuronId,Zone,X,Y,Z,Nx,Ny,Nz,BoundingRadiusMm,SkinBlurSigmaMm,ComplexCount"
-        };
-
-        foreach (var n in neurons)
-        {
-            lines.Add($"{n.Id},{n.Zone},{n.Center.X:F3},{n.Center.Y:F3},{n.Center.Z:F3}," +
-                      $"{n.Normal.X:F3},{n.Normal.Y:F3},{n.Normal.Z:F3}," +
-                      $"{n.BoundingRadiusMm:F2},{n.SkinBlurSigmaMm:F2},{n.Complexes.Length}");
-        }
-
-        File.WriteAllLines(path, lines);
-    }
-
-    static void ExportComplexMapCsv(List<SaiSensoryNeuron> neurons, string path)
-    {
-        var lines = new List<string>
-        {
-            "NeuronId,Zone,HeminodeIdx,X,Y,Z,Attenuation"
-        };
-
-        foreach (var n in neurons)
-        {
-            foreach (var c in n.Complexes)
-            {
-                lines.Add($"{n.Id},{n.Zone},{c.HeminodeIndex},{c.Position.X:F3},{c.Position.Y:F3},{c.Position.Z:F3},{c.Attenuation:F3}");
-            }
-        }
-
-        File.WriteAllLines(path, lines);
-    }
-
-    static void RunIndexFingertipProbeTest(List<SaiSensoryNeuron> neurons)
-    {
-        var indexTipNeurons = neurons.Where(n => n.Zone == HandZone.IndexDistalPad).ToList();
-        if (indexTipNeurons.Count == 0) return;
-
-        Vector3 probeCenter = new(
-            indexTipNeurons.Average(n => n.Center.X),
-            indexTipNeurons.Average(n => n.Center.Y),
-            indexTipNeurons.Average(n => n.Center.Z)
-        );
-
-        Console.WriteLine($"\nRunning 500 ms 3D Probe Test on Index Fingertip ({probeCenter.X:F1}, {probeCenter.Y:F1}, {probeCenter.Z:F1})...");
+        // 4. Run End-to-End 3D Touch Simulation (Index + Middle Fingertip Press -> Nerve -> Plexus -> DRG -> CNS)
+        Console.WriteLine("Running 500 ms 3D Multi-Finger Probe Simulation...");
+        var indexTip = neurons.Where(n => n.Zone == HandZone.IndexDistalPad)
+                              .OrderByDescending(n => n.Center.Y).First().Center;
+        var middleTip = neurons.Where(n => n.Zone == HandZone.MiddleDistalPad)
+                               .OrderByDescending(n => n.Center.Y).First().Center;
 
         float ProbeStimulus3D(Vector3 pos, Vector3 normal, float timeMs)
         {
-            float distSq = Vector3.DistanceSquared(pos, probeCenter);
-            if (distSq > 36f) return 0f;
+            if (timeMs < 50f || timeMs > 450f) return 0f;
 
-            float spatialFalloff = MathF.Exp(-distSq / (2f * 1.5f * 1.5f));
-            float depthMm = 0f;
+            float envelope = 1.0f;
+            if (timeMs < 120f)
+                envelope = 0.5f * (1f - MathF.Cos(MathF.PI * (timeMs - 50f) / 70f));
+            else if (timeMs > 380f)
+                envelope = 0.5f * (1f - MathF.Cos(MathF.PI * (450f - timeMs) / 70f));
 
-            if (timeMs >= 50f && timeMs < 150f)
-            {
-                float phase = (timeMs - 50f) / 100f;
-                depthMm = 1.2f * 0.5f * (1f - MathF.Cos(MathF.PI * phase));
-            }
-            else if (timeMs >= 150f && timeMs < 450f)
-            {
-                depthMm = 1.2f;
-            }
-
-            return depthMm * spatialFalloff;
+            float dIdxSq = Vector3.DistanceSquared(pos, indexTip);
+            float dMidSq = Vector3.DistanceSquared(pos, middleTip);
+            float spatial = MathF.Exp(-dIdxSq / (2f * 3.0f * 3.0f)) + 0.8f * MathF.Exp(-dMidSq / (2f * 3.0f * 3.0f));
+            return 1.2f * envelope * spatial;
         }
 
-        var sw = Stopwatch.StartNew();
-        float dt = 0.1f;
-        int steps = 5000;
+        // Cull untouched neurons outside probe spheres for fast stepping
+        var activeNeurons = neurons.Where(n =>
+            Vector3.Distance(n.Center, indexTip) <= 15f + n.BoundingRadiusMm ||
+            Vector3.Distance(n.Center, middleTip) <= 15f + n.BoundingRadiusMm).ToList();
 
+        float dt = 0.1f;
+        int steps = (int)(500f / dt);
+        var plexusBuffer = new List<PlexusTransitSpike>(256);
+
+        sw.Restart();
         for (int s = 0; s < steps; s++)
         {
             float t = s * dt;
-            Parallel.For(0, neurons.Count, i =>
+
+            // A. Peripheral skin transduction & heminode firing
+            Parallel.ForEach(activeNeurons, n => n.Step(t, dt, ProbeStimulus3D));
+
+            // B. Propagate spikes along Median, Ulnar, and Radial nerve fascicles
+            plexusBuffer.Clear();
+            foreach (var nerve in nerves.Values)
             {
-                var n = neurons[i];
-                float distToProbe = Vector3.Distance(n.Center, probeCenter);
-                if (distToProbe <= n.BoundingRadiusMm + 6.0f)
-                {
-                    n.Step(t, dt, ProbeStimulus3D);
-                }
-            });
+                nerve.PropagateSpikes(plexusBuffer);
+            }
+
+            // C. Sort through Brachial Plexus into home DRGs (C6-T1) and filter across T-junctions
+            if (plexusBuffer.Count > 0)
+            {
+                plexus.RouteSpikesToDrgs(plexusBuffer);
+            }
+
+            // D. Update DRG extracellular K+ and Satellite Glial Cell (SGC) microenvironment
+            foreach (var drg in drgs.Values)
+            {
+                drg.StepGanglionEnvironment(dt);
+            }
         }
         sw.Stop();
 
-        int activeNeurons = neurons.Count(n => n.TrunkSpikeTimes.Count > 0);
-        int totalSpikes = neurons.Sum(n => n.TrunkSpikeTimes.Count);
-        var topNeuron = neurons.OrderByDescending(n => n.TrunkSpikeTimes.Count).First();
-
-        Console.WriteLine($"Completed 5,000 steps across {neurons.Count:N0} neurons in {sw.ElapsedMilliseconds} ms!");
-        Console.WriteLine($"  * Activated SAI Neurons: {activeNeurons} (overlapping receptive fields on Index Tip)");
-        Console.WriteLine($"  * Total Population Spikes: {totalSpikes:N0}");
-        Console.WriteLine($"  * Peak Responding Neuron (#{topNeuron.Id}): {topNeuron.TrunkSpikeTimes.Count} spikes");
+        int totalPeriphSpikes = activeNeurons.Sum(n => n.PeripheralSpikeTimes.Count);
+        int totalCentralSpikes = activeNeurons.Sum(n => n.CentralSpikeTimes.Count);
+        Console.WriteLine($"Simulated {activeNeurons.Count} active neurons across 5,000 steps in {sw.ElapsedMilliseconds} ms:");
+        Console.WriteLine($"  * Peripheral Heminode Spikes Emitted: {totalPeriphSpikes:N0}");
+        Console.WriteLine($"  * Central CNS Spikes Exiting DRGs:    {totalCentralSpikes:N0}");
+        foreach (var kv in drgs)
+        {
+            if (kv.Value.TotalIncomingSpikes > 0)
+            {
+                Console.WriteLine($"    - {kv.Key} DRG: {kv.Value.TotalIncomingSpikes} incoming -> {kv.Value.TotalCentralSpikesEmitted} passed T-junction ({kv.Value.TotalFilteredOutSpikes} filtered)");
+            }
+        }
     }
 }
