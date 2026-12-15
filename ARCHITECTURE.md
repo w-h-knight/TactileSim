@@ -17,10 +17,13 @@ TactileSim/
 ├── Program.cs                   # Entry point: builds hand populations, exports HTML, runs Scenarios A–E
 │
 ├── HandAnatomy.cs               # HandZone enum, RegionParameters, IHandSurface, PhysiologicalHandProfiles
-├── HandSkeleton.cs              # Parameterized 27-bone osteology (BoneBiophysicalParams) & 19 synovial joints
-├── HandMusculature.cs           # 18 intrinsic muscles, 15 flexor/extensor tendons & 19 ligaments/pulleys
+├── MusculoskeletalInterfaces.cs # Body-agnostic ISkeletalRegion, IMusculatureRegion, IMuscleUnit, ITendonUnit, JointRomLimits
+├── HandSkeleton.cs              # Parameterized 27-bone osteology (BoneBiophysicalParams) & 19 ROM-clamped joints
+├── HandMusculature.cs           # 18 Hill-type intrinsic muscles, 15 J-curve tendons & 19 ligaments/pulleys
+├── HandKinematics.cs            # Articulated FK, muscle/tendon/ligament stepping & dynamic Carpal Tunnel pressure
 ├── ParametricHandSurface.cs     # 360° parametric right hand (digits + hemispherical caps + palm/dorsum)
 ├── TissueMechanics.cs           # Standardized TissueDepthLayer (BasalEpidermis..DeepMusculoskeletal) & attenuation
+├── TissueField.cs               # Coupled skeleton/muscle/kinematics/viscoelastic/thermal/vibration SkinStimulusSample evaluator
 ├── Stimuli3D.cs                 # IStimulus3D, TouchProbe3D, MultiProbeStimulus3D, MovingSweepStimulus3D
 ├── HandVisualizer.cs            # Exports interactive 3D WebGL/Plotly HTML viewer & per-neuron arbor inspector
 │

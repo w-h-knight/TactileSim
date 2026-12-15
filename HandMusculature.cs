@@ -6,12 +6,21 @@ namespace TactileSim;
 
 public enum MuscleGroup
 {
+    // Hand intrinsic groups
     Thenar,
     AdductorPollicis,
     Hypothenar,
     DorsalInterosseous,
     PalmarInterosseous,
-    Lumbrical
+    Lumbrical,
+
+    // Body-wide extensible groups (Forearm, Foot, Lower Leg)
+    ExtrinsicForearmFlexor,
+    ExtrinsicForearmExtensor,
+    IntrinsicFootPlantar,
+    IntrinsicFootDorsal,
+    LowerLegTricepsSurae,
+    LowerLegDorsiflexor
 }
 
 public enum TendonOriginType
@@ -53,6 +62,12 @@ public readonly record struct MuscleBiophysicalParams(
         MuscleGroup.DorsalInterosseous => new(PcsaMm2: 135f, OptimalFiberLengthMm: 24f, PennationAngleRad: 0.22f, MaxIsometricForceN: 40f, SpindleDensityPerGram: 20f, PassiveStiffnessKPa: 22f),
         MuscleGroup.PalmarInterosseous => new(PcsaMm2: 85f, OptimalFiberLengthMm: 22f, PennationAngleRad: 0.17f, MaxIsometricForceN: 25f, SpindleDensityPerGram: 19f, PassiveStiffnessKPa: 20f),
         MuscleGroup.Lumbrical => new(PcsaMm2: 24f, OptimalFiberLengthMm: 42f, PennationAngleRad: 0.04f, MaxIsometricForceN: 7.5f, SpindleDensityPerGram: 28f, PassiveStiffnessKPa: 12f),
+        MuscleGroup.ExtrinsicForearmFlexor => new(PcsaMm2: 420f, OptimalFiberLengthMm: 62f, PennationAngleRad: 0.16f, MaxIsometricForceN: 130f, SpindleDensityPerGram: 9f, PassiveStiffnessKPa: 22f),
+        MuscleGroup.ExtrinsicForearmExtensor => new(PcsaMm2: 240f, OptimalFiberLengthMm: 58f, PennationAngleRad: 0.12f, MaxIsometricForceN: 75f, SpindleDensityPerGram: 10f, PassiveStiffnessKPa: 20f),
+        MuscleGroup.IntrinsicFootPlantar => new(PcsaMm2: 260f, OptimalFiberLengthMm: 38f, PennationAngleRad: 0.19f, MaxIsometricForceN: 82f, SpindleDensityPerGram: 15f, PassiveStiffnessKPa: 25f),
+        MuscleGroup.IntrinsicFootDorsal => new(PcsaMm2: 95f, OptimalFiberLengthMm: 34f, PennationAngleRad: 0.14f, MaxIsometricForceN: 29f, SpindleDensityPerGram: 14f, PassiveStiffnessKPa: 18f),
+        MuscleGroup.LowerLegTricepsSurae => new(PcsaMm2: 4500f, OptimalFiberLengthMm: 55f, PennationAngleRad: 0.35f, MaxIsometricForceN: 1600f, SpindleDensityPerGram: 6f, PassiveStiffnessKPa: 32f),
+        MuscleGroup.LowerLegDorsiflexor => new(PcsaMm2: 1100f, OptimalFiberLengthMm: 68f, PennationAngleRad: 0.18f, MaxIsometricForceN: 350f, SpindleDensityPerGram: 8f, PassiveStiffnessKPa: 24f),
         _ => new(PcsaMm2: 100f, OptimalFiberLengthMm: 30f, PennationAngleRad: 0.15f, MaxIsometricForceN: 30f, SpindleDensityPerGram: 12f, PassiveStiffnessKPa: 18f)
     };
 }
@@ -72,7 +87,7 @@ public readonly record struct TendonBiophysicalParams(
     };
 }
 
-public sealed class HandMuscle
+public sealed class HandMuscle : IMuscleUnit
 {
     public string Name { get; }
     public MuscleGroup Group { get; }
@@ -81,9 +96,12 @@ public sealed class HandMuscle
     public Vector3 Insertion { get; }
     public Vector3 BellyCenter { get; }
     public Vector3 BellyRadiiMm { get; } // X, Z transverse; Y along muscle line of action
+    public Vector3 EffectiveBellyRadiiMm { get; private set; }
     public Quaternion Orientation { get; }
     public float Activation { get; set; }
     public float StretchRatio { get; set; } = 1.0f;
+    public float StretchVelocityPerMs { get; set; }
+    public float CurrentForceNewtons { get; private set; }
 
     public HandMuscle(
         string name,
@@ -105,6 +123,7 @@ public sealed class HandMuscle
         Vector3 dir = insertion - origin;
         float halfLen = MathF.Max(4.0f, dir.Length() * 0.42f);
         BellyRadiiMm = new Vector3(transverseRadiusXMm, halfLen, transverseRadiusZMm);
+        EffectiveBellyRadiiMm = BellyRadiiMm;
 
         Vector3 yAxis = dir.LengthSquared() > 1e-6f ? Vector3.Normalize(dir) : Vector3.UnitY;
         Vector3 refUp = MathF.Abs(yAxis.Z) < 0.9f ? Vector3.UnitZ : Vector3.UnitX;
@@ -119,29 +138,72 @@ public sealed class HandMuscle
         Orientation = Quaternion.CreateFromRotationMatrix(rotMatrix);
     }
 
+    /// <summary>
+    /// Updates Hill-type active/passive muscle force and constant-volume radial belly bulge.
+    /// </summary>
+    public void UpdateHillMechanics(float dtMs, float stretchRatio, float stretchVelocityPerMs)
+    {
+        StretchRatio = Math.Clamp(stretchRatio, 0.55f, 1.55f);
+        StretchVelocityPerMs = stretchVelocityPerMs;
+
+        // Constant-volume incompressibility: shortening (L < L0) bulges transverse belly radii
+        float radialScale = 1.0f / MathF.Sqrt(StretchRatio);
+        EffectiveBellyRadiiMm = new Vector3(
+            BellyRadiiMm.X * radialScale,
+            BellyRadiiMm.Y * StretchRatio,
+            BellyRadiiMm.Z * radialScale);
+
+        // Active force-length (Gaussian plateau around L/L0 = 1.0)
+        float dl = (StretchRatio - 1.0f) / 0.45f;
+        float fLength = MathF.Exp(-dl * dl);
+
+        // Hill force-velocity curve (v_max ~ 0.010 L0/ms = 10 L0/s)
+        const float vMax = 0.010f;
+        float vNorm = Math.Clamp(stretchVelocityPerMs / vMax, -1.0f, 1.0f);
+        float fVelocity = vNorm < 0f
+            ? (1f + vNorm) / MathF.Max(0.2f, 1f - 3.0f * vNorm) // Concentric shortening drop
+            : 1.0f + 0.4f * (1f - MathF.Exp(-3.5f * vNorm));    // Eccentric lengthening enhancement
+
+        // Passive parallel elastic tension when stretched past optimal fiber length
+        float passiveForce = StretchRatio > 1.0f
+            ? (Params.PassiveStiffnessKPa * 0.001f) * Params.PcsaMm2 * (MathF.Exp(3.8f * (StretchRatio - 1.0f)) - 1f)
+            : 0f;
+
+        float cosPenn = MathF.Cos(Params.PennationAngleRad);
+        float activeForce = Math.Clamp(Activation, 0f, 1f) * Params.MaxIsometricForceN * fLength * fVelocity;
+        CurrentForceNewtons = MathF.Max(0f, (activeForce + passiveForce) * cosPenn);
+    }
+
     public float SignedDistance(Vector3 p)
     {
+        Vector3 r = EffectiveBellyRadiiMm;
         Vector3 local = Vector3.Transform(p - BellyCenter, Quaternion.Conjugate(Orientation));
-        Vector3 invR = new(1f / BellyRadiiMm.X, 1f / BellyRadiiMm.Y, 1f / BellyRadiiMm.Z);
+        Vector3 invR = new(1f / r.X, 1f / r.Y, 1f / r.Z);
         Vector3 q = local * invR;
         float qLen = q.Length();
         if (qLen < 1e-5f)
-            return -MathF.Min(BellyRadiiMm.X, MathF.Min(BellyRadiiMm.Y, BellyRadiiMm.Z));
+            return -MathF.Min(r.X, MathF.Min(r.Y, r.Z));
 
         float gradLen = MathF.Max(1e-5f, (local * (invR * invR)).Length());
         return (qLen - 1f) * qLen / gradLen;
     }
 }
 
-public sealed class HandTendon
+public sealed class HandTendon : ITendonUnit
 {
     public string Name { get; }
     public string DigitGroup { get; }
+    public string RegionGroup => DigitGroup;
     public TendonOriginType OriginType { get; }
     public TendonBiophysicalParams Params { get; }
     public Vector3[] Path { get; }
     public Vector3 GtoSitePosition { get; }
+    public IReadOnlyList<(string JointName, float MomentArmMm)> MomentArms { get; }
+    public float ExcursionMm { get; private set; }
+    public float SlidingSpeedMmPerMs { get; private set; }
     public float TensionNewtons { get; set; }
+
+    private float _restLengthMm;
 
     public HandTendon(
         string name,
@@ -150,6 +212,7 @@ public sealed class HandTendon
         Vector3[] path,
         Vector3 gtoSitePosition,
         float radiusMm,
+        IReadOnlyList<(string JointName, float MomentArmMm)>? momentArms = null,
         TendonBiophysicalParams? customParams = null)
     {
         Name = name;
@@ -157,7 +220,36 @@ public sealed class HandTendon
         OriginType = originType;
         Path = path;
         GtoSitePosition = gtoSitePosition;
+        MomentArms = momentArms ?? Array.Empty<(string, float)>();
         Params = customParams ?? TendonBiophysicalParams.ForType(originType, radiusMm);
+
+        float len = 0f;
+        for (int i = 0; i < path.Length - 1; i++)
+            len += Vector3.Distance(path[i], path[i + 1]);
+        _restLengthMm = MathF.Max(15.0f, len);
+    }
+
+    /// <summary>
+    /// Updates tendon excursion, sliding velocity, and nonlinear J-curve collagen tension.
+    /// </summary>
+    public void UpdateTendonMechanics(float dtMs, float excursionMm, float activeDriveNewtons)
+    {
+        float prevExc = ExcursionMm;
+        ExcursionMm = excursionMm;
+        SlidingSpeedMmPerMs = dtMs > 1e-5f ? MathF.Abs(excursionMm - prevExc) / dtMs : 0f;
+
+        // Passive stretch occurs when joint motion pulls the tendon longer than slack length (excursion < 0 for flexors)
+        float passiveStretchMm = MathF.Max(0f, -excursionMm);
+        float strain = passiveStretchMm / _restLengthMm;
+        float areaMm2 = MathF.PI * Params.CrossSectionRadiusMm * Params.CrossSectionRadiusMm;
+
+        // Nonlinear collagen J-curve: compliant toe region (<2% strain) -> stiff linear modulus
+        float stressMPa = strain <= 0.02f
+            ? Params.YoungsModulusMPa * 0.25f * (strain * strain) / 0.02f
+            : Params.YoungsModulusMPa * (0.005f + (strain - 0.02f));
+
+        float passiveTensionN = stressMPa * areaMm2; // 1 MPa * 1 mm^2 = 1 N
+        TensionNewtons = MathF.Max(0f, activeDriveNewtons + passiveTensionN);
     }
 
     public float SignedDistance(Vector3 p)
@@ -177,7 +269,7 @@ public sealed class HandTendon
     }
 }
 
-public sealed class HandLigament
+public sealed class HandLigament : ILigamentUnit
 {
     public string Name { get; }
     public LigamentCategory Category { get; }
@@ -185,6 +277,7 @@ public sealed class HandLigament
     public Vector3 End { get; }
     public float ThicknessRadiusMm { get; }
     public float StiffnessMPa { get; }
+    public float PassiveTensionNewtons { get; private set; }
 
     public HandLigament(
         string name,
@@ -202,6 +295,14 @@ public sealed class HandLigament
         StiffnessMPa = stiffnessMPa;
     }
 
+    public void UpdateStrain(float limitProximity01)
+    {
+        float x = Math.Clamp(limitProximity01, 0f, 1f);
+        // Exponential passive restraint near end of physiological ROM
+        float areaMm2 = MathF.PI * ThicknessRadiusMm * ThicknessRadiusMm;
+        PassiveTensionNewtons = x > 0f ? (StiffnessMPa * 0.015f) * areaMm2 * (MathF.Exp(3.2f * x) - 1f) : 0f;
+    }
+
     public float SignedDistance(Vector3 p)
     {
         Vector3 ab = End - Start;
@@ -216,22 +317,28 @@ public readonly record struct MusculoskeletalSample(
     float NearestBoneDistanceMm,
     HandBone NearestBone,
     float NearestMuscleDistanceMm,
-    HandMuscle NearestMuscle,
+    IMuscleUnit NearestMuscle,
     float NearestTendonDistanceMm,
-    HandTendon NearestTendon,
+    ITendonUnit NearestTendon,
     float NearestLigamentDistanceMm,
-    HandLigament NearestLigament
+    ILigamentUnit NearestLigament
 );
 
 /// <summary>
 /// Anatomical 3D musculature, extrinsic/intrinsic tendons, synovial pulleys, and wrist/palm
 /// ligaments of the human right hand, built directly around HandSkeleton joints and bones.
+/// Implements IMusculatureRegion for body-wide extensibility.
 /// </summary>
-public sealed class HandMusculature
+public sealed class HandMusculature : IMusculatureRegion
 {
+    public string RegionName => "RightHand";
     public IReadOnlyList<HandMuscle> Muscles => _muscles;
     public IReadOnlyList<HandTendon> Tendons => _tendons;
     public IReadOnlyList<HandLigament> Ligaments => _ligaments;
+
+    IReadOnlyList<IMuscleUnit> IMusculatureRegion.Muscles => _muscles;
+    IReadOnlyList<ITendonUnit> IMusculatureRegion.Tendons => _tendons;
+    IReadOnlyList<ILigamentUnit> IMusculatureRegion.Ligaments => _ligaments;
 
     private readonly List<HandMuscle> _muscles = new(18);
     private readonly List<HandTendon> _tendons = new(15);
@@ -332,7 +439,8 @@ public sealed class HandMusculature
                 Vector3.Lerp(mcp, pip, 0.55f) + palmarDir * 3.6f,
                 Vector3.Lerp(pip, dip, 0.45f) + palmarDir * 3.0f
             });
-            _tendons.Add(new HandTendon($"FDS_{digit}", digit, TendonOriginType.ExtrinsicFlexor, fdsPath, fdsPath[0], radiusMm: 1.35f));
+            _tendons.Add(new HandTendon($"FDS_{digit}", digit, TendonOriginType.ExtrinsicFlexor, fdsPath, fdsPath[0], radiusMm: 1.35f,
+                momentArms: new[] { ($"{digit}_MCP", 9.5f), ($"{digit}_PIP", 6.8f) }));
 
             // FDP (deep flexor -> distal phalanx palmar base, Z ~ +2.8 in carpal tunnel)
             var fdpPath = RouteSafePath(skeleton, new[]
@@ -345,7 +453,8 @@ public sealed class HandMusculature
                 dip + palmarDir * 2.8f,
                 Vector3.Lerp(dip, tipBone, 0.35f) + palmarDir * 2.3f
             });
-            _tendons.Add(new HandTendon($"FDP_{digit}", digit, TendonOriginType.ExtrinsicFlexor, fdpPath, fdpPath[0], radiusMm: 1.45f));
+            _tendons.Add(new HandTendon($"FDP_{digit}", digit, TendonOriginType.ExtrinsicFlexor, fdpPath, fdpPath[0], radiusMm: 1.45f,
+                momentArms: new[] { ($"{digit}_MCP", 9.0f), ($"{digit}_PIP", 7.2f), ($"{digit}_DIP", 4.6f) }));
 
             // EDC (dorsal extensor -> dorsal MCP hood -> middle & distal phalanx dorsal bases)
             var edcPath = RouteSafePath(skeleton, new[]
@@ -358,7 +467,8 @@ public sealed class HandMusculature
                 dip + dorsalDir * 3.2f,
                 Vector3.Lerp(dip, tipBone, 0.30f) + dorsalDir * 2.5f
             });
-            _tendons.Add(new HandTendon($"EDC_{digit}", digit, TendonOriginType.ExtrinsicExtensor, edcPath, edcPath[0], radiusMm: 1.25f));
+            _tendons.Add(new HandTendon($"EDC_{digit}", digit, TendonOriginType.ExtrinsicExtensor, edcPath, edcPath[0], radiusMm: 1.25f,
+                momentArms: new[] { ($"{digit}_MCP", -7.5f), ($"{digit}_PIP", -4.8f), ($"{digit}_DIP", -3.2f) }));
         }
     }
 
@@ -381,7 +491,8 @@ public sealed class HandMusculature
             ip + palmarDir * 4.2f,
             Vector3.Lerp(ip, tip, 0.40f) + palmarDir * 3.2f
         });
-        _tendons.Add(new HandTendon("FPL_Thumb", "Thumb", TendonOriginType.ExtrinsicFlexor, fplPath, fplPath[0], radiusMm: 1.45f));
+        _tendons.Add(new HandTendon("FPL_Thumb", "Thumb", TendonOriginType.ExtrinsicFlexor, fplPath, fplPath[0], radiusMm: 1.45f,
+            momentArms: new[] { ("Thumb_CMC", 10.5f), ("Thumb_MCP", 8.2f), ("Thumb_IP", 5.5f) }));
 
         // EPL: dorsal wrist over Lister's tubercle -> dorsal thumb MCP -> distal phalanx dorsal base
         var eplPath = RouteSafePath(skeleton, new[]
@@ -393,7 +504,8 @@ public sealed class HandMusculature
             ip + dorsalDir * 4.2f,
             Vector3.Lerp(ip, tip, 0.35f) + dorsalDir * 3.1f
         });
-        _tendons.Add(new HandTendon("EPL_Thumb", "Thumb", TendonOriginType.ExtrinsicExtensor, eplPath, eplPath[0], radiusMm: 1.20f));
+        _tendons.Add(new HandTendon("EPL_Thumb", "Thumb", TendonOriginType.ExtrinsicExtensor, eplPath, eplPath[0], radiusMm: 1.20f,
+            momentArms: new[] { ("Thumb_CMC", -8.0f), ("Thumb_MCP", -6.5f), ("Thumb_IP", -4.4f) }));
 
         // EPB: dorsal-radial snuffbox border -> thumb proximal phalanx base
         var epbPath = RouteSafePath(skeleton, new[]
@@ -403,7 +515,8 @@ public sealed class HandMusculature
             mcp + dorsalDir * 5.2f,
             Vector3.Lerp(mcp, ip, 0.22f) + dorsalDir * 4.6f
         });
-        _tendons.Add(new HandTendon("EPB_Thumb", "Thumb", TendonOriginType.ExtrinsicExtensor, epbPath, epbPath[0], radiusMm: 0.95f));
+        _tendons.Add(new HandTendon("EPB_Thumb", "Thumb", TendonOriginType.ExtrinsicExtensor, epbPath, epbPath[0], radiusMm: 0.95f,
+            momentArms: new[] { ("Thumb_CMC", -7.5f), ("Thumb_MCP", -6.0f) }));
     }
 
     private void BuildIntrinsicMuscles(HandSkeleton skeleton)
@@ -577,7 +690,7 @@ public sealed class HandMusculature
         return minSdf;
     }
 
-    public MusculoskeletalSample QueryStructureAt(Vector3 p, HandSkeleton skeleton)
+    public MusculoskeletalSample QueryStructureAt(Vector3 p, ISkeletalRegion skeleton)
     {
         float boneD = skeleton.DistanceToNearestBone(p, out var nearestBone, out _);
         float muscleD = DistanceToNearestMuscle(p, out var nearestMuscle);

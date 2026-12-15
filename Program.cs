@@ -149,6 +149,8 @@ class Program
             dorsalSweepWithGrain,
             withGrainVelocity,
             durationMs: 440f);
+
+        RunKinematicsAndTissueFieldScenario(skeleton, musculature, probeStimulus);
     }
 
     static void RunPalmarScenario(
@@ -359,5 +361,63 @@ class Program
             if (incoming > 0)
                 Console.WriteLine($"    - {kv.Key} DRG: {incoming} incoming -> {passed} passed T-junction ({filtered} filtered)");
         }
+    }
+
+    static void RunKinematicsAndTissueFieldScenario(
+        HandSkeleton skeleton,
+        HandMusculature musculature,
+        IStimulus3D probeStimulus)
+    {
+        Console.WriteLine("\n--- Scenario F: Articulated HandKinematics & Coupled TissueField Verification ---");
+
+        var kinematics = new HandKinematics(skeleton, musculature);
+        var tissueField = new TissueField(skeleton, musculature, kinematics);
+
+        // 1. Verify physiological human ROM clamping (rejects impossible hyperextension & over-abduction)
+        kinematics.SetJointTargetDegrees("Index_PIP", flexionDeg: -40f, abductionDeg: 25f, immediate: true);
+        var pip = kinematics.GetJoint("Index_PIP");
+        kinematics.SetJointTargetDegrees("Index_MCP", flexionDeg: 85f, abductionDeg: 60f, immediate: true);
+        var mcp = kinematics.GetJoint("Index_MCP");
+
+        float radToDeg = 180f / MathF.PI;
+        Console.WriteLine($"  * ROM Clamping Check:");
+        Console.WriteLine($"    - Index_PIP requested (-40, 25) deg -> clamped ({pip.FlexionAngleRad * radToDeg:F1}, {pip.AbductionAngleRad * radToDeg:F1}) deg");
+        Console.WriteLine($"    - Index_MCP requested (85, 60) deg  -> clamped ({mcp.FlexionAngleRad * radToDeg:F1}, {mcp.AbductionAngleRad * radToDeg:F1}) deg (collateral ligament narrowing)");
+
+        // 2. Flex wrist & index finger smoothly with active flexor drive, then sample coupled TissueField
+        kinematics.SetWristTargetDegrees(flexionDeg: 55f, deviationDeg: 10f);
+        kinematics.SetJointTargetDegrees("Index_MCP", flexionDeg: 50f, abductionDeg: 0f);
+        kinematics.SetJointTargetDegrees("Index_PIP", flexionDeg: 70f, abductionDeg: 0f);
+        kinematics.SetJointTargetDegrees("Index_DIP", flexionDeg: 35f, abductionDeg: 0f);
+        kinematics.ExtrinsicMuscles["FDP_Index"].Activation = 0.65f;
+        kinematics.ExtrinsicMuscles["FDS_Index"].Activation = 0.45f;
+
+        for (int i = 0; i < 200; i++)
+            kinematics.Step(1.0f);
+
+        var fdpIndex = musculature.Tendons.First(t => t.Name == "FDP_Index");
+        var edcIndex = musculature.Tendons.First(t => t.Name == "EDC_Index");
+        var lumbrical1 = musculature.Muscles.First(m => m.Name == "Lumbrical_1");
+
+        // Sample dorsal knuckle skin stretch vs palmar pad deep Pacinian vibration transfer
+        Vector3 dorsalPipSkin = new(26.5f, 119.0f, -8.6f);
+        var dorsalSample = tissueField.SampleAt(
+            dorsalPipSkin, new Vector3(0f, 0f, -1f), HandZone.DorsalFingers,
+            TissueDepthLayer.DeepReticular, baseSkinBlurSigmaMm: 3.8f, timeMs: 180f);
+
+        Vector3 indexPadPos = new(26.0f, 152.0f, 6.8f);
+        var pacinianSample = tissueField.SampleAt(
+            indexPadPos, new Vector3(0f, 0f, 1f), HandZone.IndexDistalPad,
+            TissueDepthLayer.Subcutis, baseSkinBlurSigmaMm: 1.2f, timeMs: 180f,
+            externalStimulus: probeStimulus, vibrationFrequencyHz: 250f);
+
+        Console.WriteLine($"  * Musculotendon & Tunnel Dynamics (55 deg wrist flex + Index grip):");
+        Console.WriteLine($"    - FDP_Index: excursion {fdpIndex.ExcursionMm:F1} mm, tension {fdpIndex.TensionNewtons:F1} N");
+        Console.WriteLine($"    - EDC_Index: excursion {edcIndex.ExcursionMm:F1} mm, tension {edcIndex.TensionNewtons:F1} N");
+        Console.WriteLine($"    - Lumbrical_1: stretch {lumbrical1.StretchRatio:F3}x, belly radii ({lumbrical1.EffectiveBellyRadiiMm.X:F2}, {lumbrical1.EffectiveBellyRadiiMm.Z:F2}) mm");
+        Console.WriteLine($"    - Carpal Tunnel: {kinematics.CarpalTunnelPressureMmHg:F1} mmHg -> compression severity {kinematics.CarpalTunnelCompressionSeverity:F2}");
+        Console.WriteLine($"  * Coupled TissueField Samples:");
+        Console.WriteLine($"    - Dorsal Index PIP Ruffini Shear: ({dorsalSample.TangentialShearMm.X:F2}, {dorsalSample.TangentialShearMm.Y:F2}, {dorsalSample.TangentialShearMm.Z:F2}) mm");
+        Console.WriteLine($"    - Index Pad Subcutis (250 Hz vib): indent {pacinianSample.IndentationMm:F3} mm, temp {pacinianSample.TemperatureCelsius:F2} C");
     }
 }

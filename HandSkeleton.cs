@@ -138,17 +138,21 @@ public sealed class HandBone
     public bool IsEllipsoid { get; }
 
     // Long-bone parameters (Metacarpals & Phalanges)
-    public Vector3 ProximalCenter { get; }
-    public Vector3 DistalCenter { get; }
+    public Vector3 RestProximalCenter { get; }
+    public Vector3 RestDistalCenter { get; }
+    public Vector3 ProximalCenter { get; internal set; }
+    public Vector3 DistalCenter { get; internal set; }
     public float ProximalHeadRadiusMm { get; }
     public float ShaftRadiusMm { get; }
     public float DistalHeadRadiusMm { get; }
     public float DorsalBowMm { get; }
 
     // Ellipsoid parameters (Carpals)
-    public Vector3 Center { get; }
+    public Vector3 RestCenter { get; }
+    public Quaternion RestOrientation { get; }
+    public Vector3 Center { get; internal set; }
     public Vector3 RadiiMm { get; }
-    public Quaternion Orientation { get; }
+    public Quaternion Orientation { get; internal set; }
 
     private HandBone(
         string name,
@@ -167,13 +171,18 @@ public sealed class HandBone
         Material = material;
         DigitGroup = digitGroup;
         IsEllipsoid = false;
+        RestProximalCenter = proximalCenter;
+        RestDistalCenter = distalCenter;
         ProximalCenter = proximalCenter;
         DistalCenter = distalCenter;
         ProximalHeadRadiusMm = proximalHeadRadiusMm;
         ShaftRadiusMm = shaftRadiusMm;
         DistalHeadRadiusMm = distalHeadRadiusMm;
         DorsalBowMm = dorsalBowMm;
-        Center = 0.5f * (proximalCenter + distalCenter);
+        RestCenter = 0.5f * (proximalCenter + distalCenter);
+        Center = RestCenter;
+        RestOrientation = Quaternion.Identity;
+        Orientation = Quaternion.Identity;
     }
 
     private HandBone(
@@ -190,9 +199,13 @@ public sealed class HandBone
         Material = material;
         DigitGroup = digitGroup;
         IsEllipsoid = true;
+        RestCenter = center;
         Center = center;
         RadiiMm = radiiMm;
-        Orientation = Quaternion.Normalize(orientation);
+        RestOrientation = Quaternion.Normalize(orientation);
+        Orientation = RestOrientation;
+        RestProximalCenter = center;
+        RestDistalCenter = center;
         ProximalCenter = center;
         DistalCenter = center;
     }
@@ -304,11 +317,14 @@ public sealed class HandJoint
     public string Name { get; }
     public HandJointType JointType { get; }
     public string DigitGroup { get; }
-    public Vector3 Center { get; }
-    public Vector3 FlexionAxis { get; }
+    public Vector3 RestCenter { get; }
+    public Vector3 RestFlexionAxis { get; }
+    public Vector3 Center { get; internal set; }
+    public Vector3 FlexionAxis { get; internal set; }
     public float CapsuleRadiusMm { get; }
-    public float FlexionAngleRad { get; set; }
-    public float AbductionAngleRad { get; set; }
+    public JointRomLimits RomLimits { get; }
+    public float FlexionAngleRad { get; private set; }
+    public float AbductionAngleRad { get; private set; }
 
     public HandJoint(
         string name,
@@ -316,24 +332,57 @@ public sealed class HandJoint
         string digitGroup,
         Vector3 center,
         Vector3 flexionAxis,
-        float capsuleRadiusMm)
+        float capsuleRadiusMm,
+        JointRomLimits? romLimits = null)
     {
         Name = name;
         JointType = jointType;
         DigitGroup = digitGroup;
+        RestCenter = center;
         Center = center;
-        FlexionAxis = Vector3.Normalize(flexionAxis);
+        RestFlexionAxis = Vector3.Normalize(flexionAxis);
+        FlexionAxis = RestFlexionAxis;
         CapsuleRadiusMm = capsuleRadiusMm;
+        RomLimits = romLimits ?? GetDefaultRomLimits(jointType, digitGroup);
     }
+
+    /// <summary>
+    /// Sets joint flexion and abduction angles (radians), clamping strictly to human physiological ROM.
+    /// </summary>
+    public void SetAngles(float flexionRad, float abductionRad = 0f)
+    {
+        (FlexionAngleRad, AbductionAngleRad) = RomLimits.Clamp(flexionRad, abductionRad);
+    }
+
+    public float EvaluateCapsuleLimitStrain()
+        => RomLimits.EvaluateLimitProximity(FlexionAngleRad, AbductionAngleRad);
+
+    public static JointRomLimits GetDefaultRomLimits(HandJointType type, string digitGroup) => (type, digitGroup) switch
+    {
+        (HandJointType.CMC, "Thumb") => JointRomLimits.FromDegrees(-15f, 55f, 0f, 60f),
+        (HandJointType.CMC, "Pinky") => JointRomLimits.FromDegrees(0f, 25f, 0f, 0f),
+        (HandJointType.CMC, "Ring")  => JointRomLimits.FromDegrees(0f, 15f, 0f, 0f),
+        (HandJointType.CMC, _)       => JointRomLimits.FromDegrees(0f, 5f, 0f, 0f),
+
+        (HandJointType.MCP, "Thumb") => JointRomLimits.FromDegrees(-5f, 55f, -10f, 10f),
+        // Finger MCPs tighten collateral ligaments as they flex, restricting lateral spread at 90 deg flexion
+        (HandJointType.MCP, _)       => JointRomLimits.FromDegrees(-20f, 90f, -20f, 20f, flexionCoupledAbductionAttenuation: 0.75f),
+
+        (HandJointType.PIP, _)       => JointRomLimits.FromDegrees(0f, 105f, 0f, 0f),
+        (HandJointType.IP, _)        => JointRomLimits.FromDegrees(-15f, 80f, 0f, 0f),
+        (HandJointType.DIP, _)       => JointRomLimits.FromDegrees(-5f, 80f, 0f, 0f),
+        _                            => JointRomLimits.FromDegrees(0f, 90f, 0f, 0f)
+    };
 }
 
 /// <summary>
 /// Anatomically accurate 27-bone parametric osteology of the adult human right hand
 /// (8 carpals, 5 metacarpals, 14 phalanges) and 19 synovial joints, aligned to ParametricHandSurface.
-/// Provides exact O(1)-per-bone clearance, signed distance, and skin-to-bone thickness queries.
+/// Implements ISkeletalRegion so deeper tissue layers and other body regions share a uniform contract.
 /// </summary>
-public sealed class HandSkeleton
+public sealed class HandSkeleton : ISkeletalRegion
 {
+    public string RegionName => "RightHand";
     public IReadOnlyList<HandBone> Bones => _bones;
     public IReadOnlyList<HandJoint> Joints => _joints;
 
@@ -490,7 +539,8 @@ public sealed class HandSkeleton
         Vector3 pipPos = mcpPos + axis * proxLen;
         Vector3 dipPos = pipPos + axis * midLen;
         Vector3 tipPos = dipPos + axis * distLen;
-        Vector3 flexAxis = Vector3.Normalize(Vector3.Cross(Vector3.UnitZ, axis));
+        // Right-hand rule: positive flexion rotates distal digit toward palmar (+Z)
+        Vector3 flexAxis = Vector3.Normalize(Vector3.Cross(axis, Vector3.UnitZ));
 
         _bones.Add(HandBone.CreateLongBone($"MC_{digit}", BoneCategory.Metacarpal, digit, cmcPos, mcpPos, mcRadii.Base, mcRadii.Shaft, mcRadii.Head, dorsalBowMm: 0.6f));
         _bones.Add(HandBone.CreateLongBone($"PP_{digit}", BoneCategory.ProximalPhalanx, digit, mcpPos, pipPos, proxRadii.Base, proxRadii.Shaft, proxRadii.Head, dorsalBowMm: 0.35f));
