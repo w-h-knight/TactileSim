@@ -14,7 +14,8 @@ public static class HairFollicleArborFactory
     public static List<HairFollicleNeuron> BuildDorsalHairNeurons(
         HairFollicle[] follicles,
         int startingNeuronId,
-        int seed = 515)
+        int seed = 515,
+        HandSkeleton? skeleton = null)
     {
         var neurons = new List<HairFollicleNeuron>();
         if (follicles == null || follicles.Length == 0)
@@ -29,7 +30,7 @@ public static class HairFollicleArborFactory
             subtype: HairReceptorSubtype.AbetaRaLanceolate,
             count: Math.Max(1, follicles.Length / 4),
             maxRadiusMm: 4.5f, minFollicles: 3, maxFollicles: 12,
-            boundingRadiusMm: 5.5f, allowTerminal: true, skipTerminalAnchors: false);
+            boundingRadiusMm: 5.5f, allowTerminal: true, skipTerminalAnchors: false, skeleton: skeleton);
 
         // 2. Adelta D-Hair directional afferents (5-20 follicles, against-grain tuned)
         AddSubtypePopulation(
@@ -37,7 +38,7 @@ public static class HairFollicleArborFactory
             subtype: HairReceptorSubtype.AdeltaDHair,
             count: Math.Max(1, follicles.Length / 6),
             maxRadiusMm: 6.5f, minFollicles: 5, maxFollicles: 20,
-            boundingRadiusMm: 7.5f, allowTerminal: true, skipTerminalAnchors: false);
+            boundingRadiusMm: 7.5f, allowTerminal: true, skipTerminalAnchors: false, skeleton: skeleton);
 
         // 3. C-LTMR affective touch afferents (3-14 vellus/intermediate follicles; skips coarse terminal hairs)
         AddSubtypePopulation(
@@ -45,7 +46,7 @@ public static class HairFollicleArborFactory
             subtype: HairReceptorSubtype.CLtmr,
             count: Math.Max(1, follicles.Length / 5),
             maxRadiusMm: 5.0f, minFollicles: 3, maxFollicles: 14,
-            boundingRadiusMm: 6.0f, allowTerminal: false, skipTerminalAnchors: true);
+            boundingRadiusMm: 6.0f, allowTerminal: false, skipTerminalAnchors: true, skeleton: skeleton);
 
         // 4. Abeta Field-LTMR circumferential rings (20-80 follicles across a broad 14-15 mm net)
         AddSubtypePopulation(
@@ -53,7 +54,7 @@ public static class HairFollicleArborFactory
             subtype: HairReceptorSubtype.AbetaFieldLtmr,
             count: Math.Max(1, follicles.Length / 14),
             maxRadiusMm: 14.0f, minFollicles: 20, maxFollicles: 80,
-            boundingRadiusMm: 15.0f, allowTerminal: true, skipTerminalAnchors: false);
+            boundingRadiusMm: 15.0f, allowTerminal: true, skipTerminalAnchors: false, skeleton: skeleton);
 
         return neurons;
     }
@@ -61,8 +62,9 @@ public static class HairFollicleArborFactory
     public static List<HairFollicleNeuron> BuildDorsalHairPopulation(
         HairFollicle[] follicles,
         int startingNeuronId,
-        int masterSeed = 303)
-        => BuildDorsalHairNeurons(follicles, startingNeuronId, masterSeed);
+        int masterSeed = 303,
+        HandSkeleton? skeleton = null)
+        => BuildDorsalHairNeurons(follicles, startingNeuronId, masterSeed, skeleton);
 
     private static void AddSubtypePopulation(
         List<HairFollicleNeuron> neurons,
@@ -76,7 +78,8 @@ public static class HairFollicleArborFactory
         int maxFollicles,
         float boundingRadiusMm,
         bool allowTerminal,
-        bool skipTerminalAnchors)
+        bool skipTerminalAnchors,
+        HandSkeleton? skeleton)
     {
         for (int i = 0; i < count; i++)
         {
@@ -94,7 +97,7 @@ public static class HairFollicleArborFactory
             var zone = anchor.Zone;
             float skinBlurSigmaMm = PhysiologicalHandProfiles.GetParameters(zone).SkinBlurSigmaMm;
             Vector3 trunkMergePoint = center - normal * 1.45f;
-            var mainTrunkPath = ArborFactory.BuildExtraOsseousNerveSpline(zone, trunkMergePoint, normal, rng);
+            var mainTrunkPath = ArborFactory.BuildExtraOsseousNerveSpline(zone, trunkMergePoint, normal, rng, skeleton);
 
             neurons.Add(new HairFollicleNeuron(
                 id: nextId++,

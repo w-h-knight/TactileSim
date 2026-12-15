@@ -17,12 +17,39 @@ class Program
         var sw = Stopwatch.StartNew();
 
         var handSurface = new ParametricHandSurface();
-        var saiNeurons = ArborFactory.BuildHandPopulation(handSurface, densityScale: 1.0f, masterSeed: 42);
+        var skeleton = new HandSkeleton();
+        var musculature = new HandMusculature(skeleton);
+        var saiNeurons = ArborFactory.BuildHandPopulation(handSurface, densityScale: 1.0f, masterSeed: 42, skeleton: skeleton);
         sw.Stop();
 
         int totalHeminodes = saiNeurons.Sum(n => n.Heminodes.Length);
         int totalComplexes = saiNeurons.Sum(n => n.Complexes.Length);
+        int boneCollisions = 0;
+        float minTrunkBoneClearanceMm = float.MaxValue;
+        foreach (var n in saiNeurons)
+        {
+            foreach (var pt in n.MainAxonTrunkPath)
+            {
+                float d = skeleton.DistanceToNearestBone(pt, out _, out _);
+                if (d < minTrunkBoneClearanceMm) minTrunkBoneClearanceMm = d;
+                if (d < 0f) boneCollisions++;
+            }
+        }
+
+        int tendonBoneCollisions = 0;
+        foreach (var tendon in musculature.Tendons)
+        {
+            foreach (var pt in tendon.Path)
+            {
+                if (skeleton.IsInsideBone(pt))
+                    tendonBoneCollisions++;
+            }
+        }
+
         Console.WriteLine($"Generated 3D Right Hand SAI Map in {sw.ElapsedMilliseconds} ms:");
+        Console.WriteLine($"  * Osteology:                  {skeleton.Bones.Count} bones ({skeleton.Joints.Count} joints)");
+        Console.WriteLine($"  * Musculature & Tendons:      {musculature.Muscles.Count} intrinsic muscles, {musculature.Tendons.Count} tendons, {musculature.Ligaments.Count} ligaments/pulleys");
+        Console.WriteLine($"  * Nerve-Bone Clearance:       min {minTrunkBoneClearanceMm:F2} mm ({boneCollisions} nerve / {tendonBoneCollisions} tendon bone collisions)");
         Console.WriteLine($"  * Total SAI Sensory Neurons:  {saiNeurons.Count:N0}");
         Console.WriteLine($"  * Total Heminodes:            {totalHeminodes:N0}");
         Console.WriteLine($"  * Total Merkel Complexes:     {totalComplexes:N0}");
@@ -96,6 +123,7 @@ class Program
         RunDorsalHairScenario(
             "Scenario C: Adult Male Dorsal Brush (Against Hair Grain)",
             handSurface,
+            skeleton,
             saiNeurons,
             HairProfileConfig.AdultMaleDefault,
             dorsalSweepAgainstGrain,
@@ -105,6 +133,7 @@ class Program
         RunDorsalHairScenario(
             "Scenario D: Adult Female Dorsal Brush (Against Hair Grain)",
             handSurface,
+            skeleton,
             saiNeurons,
             HairProfileConfig.AdultFemaleDefault,
             dorsalSweepAgainstGrain,
@@ -114,6 +143,7 @@ class Program
         RunDorsalHairScenario(
             "Scenario E: Adult Female Dorsal Brush (With Hair Grain)",
             handSurface,
+            skeleton,
             saiNeurons,
             HairProfileConfig.AdultFemaleDefault,
             dorsalSweepWithGrain,
@@ -176,6 +206,7 @@ class Program
     static void RunDorsalHairScenario(
         string title,
         IHandSurface handSurface,
+        HandSkeleton skeleton,
         List<SaiSensoryNeuron> saiNeurons,
         HairProfileConfig profile,
         IStimulus3D stimulus,
@@ -185,7 +216,7 @@ class Program
         Console.WriteLine($"\n--- {title} ({durationMs:F0} ms) ---");
 
         var follicles = HairFollicleFactory.BuildDorsalFollicles(handSurface, profile, densityScale: 1.0f, seed: 314).ToArray();
-        var hairNeurons = HairFollicleArborFactory.BuildDorsalHairNeurons(follicles, startingNeuronId: saiNeurons.Count, seed: 515);
+        var hairNeurons = HairFollicleArborFactory.BuildDorsalHairNeurons(follicles, startingNeuronId: saiNeurons.Count, seed: 515, skeleton: skeleton);
 
         int terminalCount = follicles.Count(f => f.FollicleType == HairFollicleType.Terminal);
         int intermediateCount = follicles.Count(f => f.FollicleType == HairFollicleType.Intermediate);

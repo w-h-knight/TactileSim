@@ -11,7 +11,7 @@ C# (`.NET 10.0`, `ImplicitUsings` + `Nullable` enabled) 3D biophysical somatosen
 ## Anatomical & Coordinate Invariants
 - **Units:** Spatial coordinates, radii, and skin blur sigmas are in **millimeters (`mm`)**; simulation time and `dt` (`0.1 ms`) are in **milliseconds (`ms`)**; peripheral nerve trunk lengths and conduction velocities use **meters (`m`)** and **`m/s`**.
 - **Right-Hand Frame:** Wrist portal plane sits at `Y = 0`; digits extend distally along `+Y`; palmar skin faces `+Z`; dorsal skin faces `-Z`.
-- **Extra-Osseous Nerve Routing:** Never draw straight point-to-point axons through bone (`Z ≈ 0`). Reuse `ArborFactory.BuildExtraOsseousNerveSpline` for all superficial/subcutaneous nerve paths into wrist portals (Median Carpal Tunnel, Ulnar Guyon's Canal, Radial Anatomical Snuffbox).
+- **Extra-Osseous Nerve Routing:** Never draw straight point-to-point axons through bone (`Z ≈ 0`). Reuse `ArborFactory.BuildExtraOsseousNerveSpline` for all superficial/subcutaneous nerve paths into wrist portals (Median Carpal Tunnel, palmar Ulnar Guyon's Canal, Dorsal Ulnar Cutaneous portal over the ulnar styloid, and Radial Anatomical Snuffbox).
 - **Anatomical Mapping:** Use `PeripheralNerve.MapAnatomyToNerveAndDrg(zone, center)` to assign every `ISensoryAfferent` to one `PeripheralNerveType` and one home `DrgLevel` (`C6`–`T1`).
 
 ## Simulation & Code Conventions

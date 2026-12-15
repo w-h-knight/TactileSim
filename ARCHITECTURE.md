@@ -17,6 +17,8 @@ TactileSim/
 ├── Program.cs                   # Entry point: builds hand populations, exports HTML, runs Scenarios A–E
 │
 ├── HandAnatomy.cs               # HandZone enum, RegionParameters, IHandSurface, PhysiologicalHandProfiles
+├── HandSkeleton.cs              # Parameterized 27-bone osteology (BoneBiophysicalParams) & 19 synovial joints
+├── HandMusculature.cs           # 18 intrinsic muscles, 15 flexor/extensor tendons & 19 ligaments/pulleys
 ├── ParametricHandSurface.cs     # 360° parametric right hand (digits + hemispherical caps + palm/dorsum)
 ├── TissueMechanics.cs           # Standardized TissueDepthLayer (BasalEpidermis..DeepMusculoskeletal) & attenuation
 ├── Stimuli3D.cs                 # IStimulus3D, TouchProbe3D, MultiProbeStimulus3D, MovingSweepStimulus3D
@@ -90,8 +92,9 @@ TactileSim/
 - **Explicit 3D Polylines:** Stores `UnmyelinatedNeuritePaths` (Merkel cell → sub-epidermal bend → heminode), `MyelinatedSubBranches` (heminode → trunk merge point), and `MainAxonTrunkPath` (`BuildExtraOsseousNerveSpline`).
 - **Extra-Osseous Routing:** Digital branches wrap around phalanges to bilateral neurovascular bundles (4/8 o'clock palmar, 2/10 o'clock dorsal) and route through inter-metacarpal channels and superficial palmar/dorsal planes into wrist portals:
   - **Median:** Carpal tunnel (`X ≈ +2 mm, Y = 0, Z ≈ +5.5 mm`)
-  - **Ulnar:** Guyon's canal (`X ≈ -22 mm, Y = 0, Z ≈ +5.2 mm`)
-  - **Radial:** Anatomical snuffbox (`X ≈ +25 mm, Y = 0, Z ≈ -5.5 mm`)
+  - **Ulnar (palmar & dorsal distal tips):** Guyon's canal (`X ≈ -22 mm, Y = 0, Z ≈ +5.2 mm`)
+  - **Ulnar (dorsal cutaneous branch):** Dorsal-ulnar wrist over ulnar styloid (`X ≈ -25 mm, Y = 0, Z ≈ -5.2 mm`, bypassing Guyon's canal)
+  - **Radial (superficial branch):** Anatomical snuffbox (`X ≈ +25 mm, Y = 0, Z ≈ -5.5 mm`)
 - **Electrophysiology:** Unmyelinated cable attenuation (`lambda = 1.6 mm`), Piezo2 velocity-gated dynamic current (`iDynamic`), Merkel cell Ca²⁺/vesicle Poisson release (`iStatic`), LIF integration (`VRest = -70 mV`, `MembraneCap = 10 pF`, `LeakCond = 0.5 nS`), and antidromic spike-reset delays across sibling heminodes.
 
 ### 3.3 Dorsal Hair Follicle System
@@ -131,6 +134,12 @@ dotnet run -c Release
 
 ## 5. Development Roadmap
 
-1. **Complete Remaining Receptor Stubs (`ReceptorStubs.cs`):** Implement full biophysical transduction and 3D arbor routing for `FaiMeissnerNeuron` (10–50 Hz band-pass/micro-slip), `SaiiRuffiniNeuron` (directional tangential stretch), `FaiiPacinianNeuron` (100–400+ Hz fluid-lamellar acceleration), `ThermoreceptorNeuron` (TRPM8 cold / TRPV warmth with depth thermal lag), and `NociceptorNeuron` (Aδ/C mechanical/thermal/chemical thresholds + inflammatory T-junction sensitization).
-2. **Add Musculoskeletal Structures:** Model 3D bones (metacarpals, phalanges, joints), tendons, ligaments, and muscles (`TissueDepthLayer.DeepMusculoskeletal`) to support muscle spindles, Golgi tendon organs, and joint capsule proprioceptors.
-3. **Native Real-Time 3D Viewer:** Replace static Plotly HTML export (`HandVisualizer.cs`) with a real-time C# 3D engine (e.g., Silk.NET + OpenGL + ImGui.NET or Godot 4) for interactive full-hand nerve splines and live spike propagation.
+1. **Add Musculoskeletal Structures First (Physical Substrate for Deep Receptors):**
+   - **Why first:** Deep receptors (`FaiiPacinianNeuron`, `SaiiRuffiniNeuron`, deep `NociceptorNeuron`s) and proprioceptors (muscle spindles, Golgi tendon organs, joint capsule receptors) depend on internal bones, joints, tendons, and muscles for clearance, compressive tissue backing, vibration waveguiding, and kinematic stretch. Purely superficial receptors (`FaiMeissnerNeuron` ~0.3 mm, cutaneous `ThermoreceptorNeuron`s) can be implemented independently at any time.
+   - **Phase 1A — Skeletal Core (`HandSkeleton.cs`, implemented):** Models all 27 bones (8 carpals forming the carpal tunnel arch and Guyon's canal landmarks, 5 hourglass metacarpals, 14 phalanges) and 19 articulating joint centers (CMC, MCP, PIP/IP, DIP) aligned with `ParametricHandSurface.cs`. Each `HandBone` carries `BoneBiophysicalParams` (density, cortical thickness, Young's modulus, natural resonance frequency, damping ratio, acoustic wave speed, periosteal nociceptor density) with presets extensible to forearm/arm/lower-limb/pelvic bones. Exposes `DistanceToNearestBone`, `IsInsideBone`, `ProjectOutsideBone`, `ComputeTissueThicknessOverBone`, and `DistanceToNearestJoint`.
+   - **Phase 1B — Musculature, Tendons & Ligaments (`HandMusculature.cs`, implemented):** Models 18 intrinsic hand muscle bellies (thenar, adductor pollicis, hypothenar, 4 dorsal interossei, 3 palmar interossei, 4 lumbricals) with `MuscleBiophysicalParams` (PCSA, optimal fiber length, pennation, spindle density), 15 extrinsic flexor/extensor tendons (FPL, FDS×4, FDP×4, EPL, EPB, EDC×4) with `TendonBiophysicalParams` and GTO sites, and 19 ligaments/pulleys (transverse carpal ligament, extensor retinaculum, DTMLs, A1/A2/A4 pulleys). Exposes `QueryStructureAt` and SDF distance queries.
+   - **Phase 1C — Tissue Coupling & Visualization:** Couple skin-to-bone thickness into `TissueMechanics.cs` (rigid bone backing vs. soft inter-metacarpal palm) and render semi-transparent skeletal/tendon geometry in `HandVisualizer.cs` to verify zero nerve-bone intersections.
+2. **Complete Remaining Receptors (`ReceptorStubs.cs`) & Proprioceptors:**
+   - Implement cutaneous/subcutaneous receptors (`FaiMeissnerNeuron`, `SaiiRuffiniNeuron`, `FaiiPacinianNeuron`, `ThermoreceptorNeuron`, cutaneous/deep `NociceptorNeuron`) using the anatomical depth/bone/joint coupling.
+   - Add musculoskeletal proprioceptors: muscle spindles (intrinsic bellies + forearm extrinsic proxies), Golgi tendon organs (myotendinous junctions), and joint capsule receptors (CMC/MCP/PIP/DIP).
+3. **Native Real-Time 3D Viewer:** Replace static Plotly HTML export (`HandVisualizer.cs`) with a real-time C# 3D engine (e.g., Silk.NET + OpenGL + ImGui.NET or Godot 4) for interactive full-hand nerve splines, musculoskeletal layers, and live spike propagation.

@@ -16,7 +16,8 @@ public static class ArborFactory
     public static List<SaiSensoryNeuron> BuildHandPopulation(
         IHandSurface surface,
         float densityScale = 1.0f,
-        int masterSeed = 42)
+        int masterSeed = 42,
+        HandSkeleton? skeleton = null)
     {
         var rng = new Random(masterSeed);
         var seeds = surface.SampleNeuronSeeds(rng, densityScale);
@@ -41,7 +42,8 @@ public static class ArborFactory
                 zone: p.Zone,
                 isTouchDome: p.IsTouchDome,
                 heminodeClusterSizes: clusterSizes,
-                seed: masterSeed + id * 31));
+                seed: masterSeed + id * 31,
+                skeleton: skeleton));
         }
 
         return neurons;
@@ -84,7 +86,8 @@ public static class ArborFactory
         HandZone zone,
         bool isTouchDome,
         int[] heminodeClusterSizes,
-        int seed)
+        int seed,
+        HandSkeleton? skeleton = null)
     {
         var rng = new Random(seed);
         Vector3 n = Vector3.Normalize(normal);
@@ -179,7 +182,7 @@ public static class ArborFactory
         }
 
         // Build multi-segment extra-osseous soft-tissue nerve splines
-        var mainTrunkPath = BuildExtraOsseousNerveSpline(zone, trunkMergePoint, n, rng);
+        var mainTrunkPath = BuildExtraOsseousNerveSpline(zone, trunkMergePoint, n, rng, skeleton);
 
         return new SaiSensoryNeuron(
             id: id,
@@ -222,13 +225,36 @@ public static class ArborFactory
         }
     }
 
+    private static bool IsDorsalCutaneousBranch(HandZone zone, Vector3 pos, PeripheralNerveType nerveType)
+    {
+        if (nerveType == PeripheralNerveType.Radial)
+            return true;
+
+        if (nerveType == PeripheralNerveType.Ulnar)
+        {
+            if (zone == HandZone.DorsalHand)
+                return true;
+
+            if (zone == HandZone.DorsalFingers)
+            {
+                // Dorsal ulnar cutaneous nerve supplies dorsal Pinky & ulnar Ring proximal/middle phalanges;
+                // dorsal distal phalanges wrap from palmar proper digital ulnar nerves (via Guyon's canal).
+                return pos.X <= -21f ? pos.Y <= 126f : pos.Y <= 144f;
+            }
+        }
+
+        return false;
+    }
+
     internal static Vector3[] BuildExtraOsseousNerveSpline(
         HandZone zone,
         Vector3 trunkMergePoint,
         Vector3 surfaceNormal,
-        Random rng)
+        Random rng,
+        HandSkeleton? skeleton = null)
     {
         var (nerveType, _) = PeripheralNerve.MapAnatomyToNerveAndDrg(zone, trunkMergePoint);
+        bool isDorsalCutaneous = IsDorsalCutaneousBranch(zone, trunkMergePoint, nerveType);
 
         // Tight bundle jitter (~0.30 mm) so axons form cohesive anatomical trunks
         float jx = ((float)rng.NextDouble() - 0.5f) * 0.6f;
@@ -236,12 +262,15 @@ public static class ArborFactory
 
         // 1. Extra-osseous wrist entry portals (Y = 0)
         // Median: Carpal tunnel (palmar to carpal bones, Z ~ +5.5 mm)
-        // Ulnar: Guyon's canal (palmar-ulnar to hamate, Z ~ +5.2 mm)
-        // Radial: Dorsal-radial wrist over anatomical snuffbox (Z ~ -5.5 mm)
+        // Ulnar (palmar/distal-digital): Guyon's canal (palmar-ulnar to hamate, Z ~ +5.2 mm)
+        // Ulnar (dorsal cutaneous branch): Dorsal-ulnar wrist over ulnar styloid (Z ~ -5.2 mm, bypasses Guyon's canal)
+        // Radial (superficial branch): Dorsal-radial wrist over anatomical snuffbox (Z ~ -5.5 mm)
         Vector3 wristPortal = nerveType switch
         {
             PeripheralNerveType.Median => new Vector3(2.0f + jx, 0f, 5.5f + jz),
-            PeripheralNerveType.Ulnar  => new Vector3(-22.0f + jx, 0f, 5.2f + jz),
+            PeripheralNerveType.Ulnar  => isDorsalCutaneous
+                ? new Vector3(-25.0f + jx, 0f, -5.2f + jz)
+                : new Vector3(-22.0f + jx, 0f, 5.2f + jz),
             PeripheralNerveType.Radial => new Vector3(25.0f + jx, 0f, -5.5f + jz),
             _ => new Vector3(jx, 0f, 5.0f + jz)
         };
@@ -255,7 +284,7 @@ public static class ArborFactory
 
             Vector3 rel = trunkMergePoint - baseStart;
             float sideSign = Vector3.Dot(rel, radialSide) >= 0f ? 1f : -1f;
-            bool isDorsalFiber = (nerveType == PeripheralNerveType.Radial);
+            bool isDorsalFiber = isDorsalCutaneous;
 
             // Neurovascular bundle angular position around the phalanx bone:
             // Palmar proper digital nerves sit at ~4 o'clock / 8 o'clock (58 deg from palmar midline)
@@ -331,11 +360,11 @@ public static class ArborFactory
             }
 
             path.Add(wristPortal);
-            return path.ToArray();
+            return ProjectPathOutsideBones(path, skeleton);
         }
 
         // 3. Palmar & Dorsal Hand territories (superficial subcutaneous arches above/below metacarpals)
-        bool isPalmar = (nerveType != PeripheralNerveType.Radial);
+        bool isPalmar = !isDorsalCutaneous;
         var palmPath = new List<Vector3>(6) { trunkMergePoint };
 
         // Step straight inward into the superficial subcutaneous plane before turning proximally
@@ -357,7 +386,17 @@ public static class ArborFactory
         }
 
         palmPath.Add(wristPortal);
-        return palmPath.ToArray();
+        return ProjectPathOutsideBones(palmPath, skeleton);
+    }
+
+    private static Vector3[] ProjectPathOutsideBones(List<Vector3> path, HandSkeleton? skeleton)
+    {
+        if (skeleton != null)
+        {
+            for (int i = 0; i < path.Count; i++)
+                path[i] = skeleton.ProjectOutsideBone(path[i], minClearanceMm: 0.75f);
+        }
+        return path.ToArray();
     }
 
     private static bool TryGetDigitSpecs(

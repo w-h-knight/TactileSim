@@ -118,16 +118,20 @@ public class PeripheralNerve
         // 1. Determine peripheral nerve trunk
         PeripheralNerveType nerve = zone switch
         {
-            // Ulnar territory: Pinky (palmar & dorsal), hypothenar, and ulnar half of Ring finger
+            // Ulnar territory: Pinky (palmar & dorsal), hypothenar, ulnar half of Ring (palmar & dorsal), and ulnar dorsum of hand (dorsal ulnar cutaneous branch)
             HandZone.PinkyDistalPad or HandZone.PinkyMiddle or HandZone.PinkyProximal or HandZone.PalmHypothenar => PeripheralNerveType.Ulnar,
             HandZone.RingDistalPad or HandZone.RingMiddle or HandZone.RingProximal =>
                 position.X < -12f ? PeripheralNerveType.Ulnar : PeripheralNerveType.Median,
 
-            // Radial territory: Dorsal hand and dorsal proximal/middle fingers (except dorsal distal tips -> Median/Ulnar)
-            HandZone.DorsalHand => PeripheralNerveType.Radial,
+            // Dorsal hand: Radial superficial branch radially, dorsal ulnar cutaneous branch ulnar to 4th metacarpal midline (X < -12)
+            HandZone.DorsalHand => position.X < -12f ? PeripheralNerveType.Ulnar : PeripheralNerveType.Radial,
+
+            // Dorsal fingers:
+            //   - Ulnar side (Pinky & ulnar half of Ring, X < -12): Ulnar nerve (dorsal ulnar cutaneous prox/mid, palmar ulnar digital on distal phalanx)
+            //   - Radial side (Thumb, Index, Middle, radial Ring): Radial nerve prox/mid; Median palmar digital wrap on distal phalanx of Index/Middle/radial Ring
             HandZone.DorsalFingers =>
-                position.X < -20f ? PeripheralNerveType.Ulnar :
-                (position.Y > 142f ? PeripheralNerveType.Median : PeripheralNerveType.Radial),
+                position.X < -12f ? PeripheralNerveType.Ulnar :
+                IsDorsalDistalMedianTip(position) ? PeripheralNerveType.Median : PeripheralNerveType.Radial,
 
             // Median territory: Palmar thumb, index, middle, radial ring, thenar, central/distal palm
             _ => PeripheralNerveType.Median
@@ -145,11 +149,20 @@ public class PeripheralNerve
             HandZone.PalmHypothenar => position.Y < 35f ? DrgLevel.T1 : DrgLevel.C8,
             HandZone.PalmCentral => position.X >= 0f ? DrgLevel.C7 : DrgLevel.C8,
             HandZone.DorsalHand or HandZone.DorsalFingers =>
-                position.X > 15f ? DrgLevel.C6 : (position.X > -12f ? DrgLevel.C7 : DrgLevel.C8),
+                position.X > 15f ? DrgLevel.C6 : (position.X >= -12f ? DrgLevel.C7 : DrgLevel.C8),
             _ => DrgLevel.C7
         };
 
         return (nerve, drg);
+    }
+
+    private static bool IsDorsalDistalMedianTip(Vector3 pos)
+    {
+        // Dorsal thumb stays Radial; Index/Middle/radial Ring distal phalanges receive Median palmar digital branches
+        if (pos.X > 34f && pos.Y < 85f) return false;
+        if (pos.X > 16f) return pos.Y > 142f;   // Index DIP ~142 mm
+        if (pos.X > -3f) return pos.Y > 151f;   // Middle DIP ~151 mm
+        return pos.Y > 144f;                    // Radial Ring DIP ~144 mm
     }
 
     public void AssignAfferent(ISensoryAfferent afferent, DrgLevel homeDrg)
