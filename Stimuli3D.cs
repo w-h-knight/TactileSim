@@ -7,7 +7,7 @@ namespace TactileSim;
 public interface IStimulus3D
 {
     bool IntersectsBoundingSphere(Vector3 center, float radiusMm);
-    SkinStimulusSample Sample(Vector3 position, Vector3 surfaceNormal, float timeMs, float skinBlurSigmaMm);
+    float Sample(Vector3 position, Vector3 surfaceNormal, float timeMs, float skinBlurSigmaMm);
 }
 
 public sealed class TouchProbe3D
@@ -63,7 +63,7 @@ public sealed class MultiProbeStimulus3D : IStimulus3D
         return false;
     }
 
-    public SkinStimulusSample Sample(Vector3 position, Vector3 surfaceNormal, float timeMs, float skinBlurSigmaMm)
+    public float Sample(Vector3 position, Vector3 surfaceNormal, float timeMs, float skinBlurSigmaMm)
     {
         float totalIndentation = 0f;
 
@@ -79,14 +79,7 @@ public sealed class MultiProbeStimulus3D : IStimulus3D
             totalIndentation += depth * falloff;
         }
 
-        return new SkinStimulusSample
-        {
-            IndentationMm = totalIndentation,
-            TangentialShear = Vector3.Zero,
-            HairDeflection = Vector3.Zero,
-            SkinTemperatureC = 32.0f,
-            ChemicalDistress = 0f
-        };
+        return totalIndentation;
     }
 }
 
@@ -110,31 +103,21 @@ public sealed class MovingSweepStimulus3D : IStimulus3D
         return Vector3.DistanceSquared(center, closest) <= reach * reach;
     }
 
-    public SkinStimulusSample Sample(Vector3 position, Vector3 surfaceNormal, float timeMs, float skinBlurSigmaMm)
+    public float Sample(Vector3 position, Vector3 surfaceNormal, float timeMs, float skinBlurSigmaMm)
     {
         if (timeMs < StartMs || timeMs > StartMs + DurationMs)
-            return default;
+            return 0f;
 
         if (DorsalOnly && surfaceNormal.Z > 0.25f)
-            return default;
+            return 0f;
 
         float u = (timeMs - StartMs) / MathF.Max(0.001f, DurationMs);
         Vector3 currentPos = Vector3.Lerp(StartPoint, EndPoint, u);
-        Vector3 sweepDir = Vector3.Normalize(EndPoint - StartPoint);
 
         float envelope = MathF.Sin(MathF.PI * u);
         float effSigma = MathF.Sqrt(ContactRadiusMm * ContactRadiusMm + skinBlurSigmaMm * skinBlurSigmaMm);
         float distSq = Vector3.DistanceSquared(position, currentPos);
         float falloff = MathF.Exp(-distSq / (2f * effSigma * effSigma));
-        float indentation = PeakDepthMm * envelope * falloff;
-
-        return new SkinStimulusSample
-        {
-            IndentationMm = indentation,
-            TangentialShear = sweepDir * (indentation * 0.35f),
-            HairDeflection = DorsalOnly ? sweepDir * (indentation * 1.2f) : Vector3.Zero,
-            SkinTemperatureC = 32.0f,
-            ChemicalDistress = 0f
-        };
+        return PeakDepthMm * envelope * falloff;
     }
 }

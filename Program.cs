@@ -12,28 +12,29 @@ class Program
 {
     static void Main()
     {
-        Console.WriteLine("=== TactileSim: 3D Hand -> Extra-Osseous Nerves -> Brachial Plexus -> DRG ===");
+        Console.WriteLine("=== TactileSim: 3D Hand (SAI + Hair Follicles) -> Nerves -> Plexus -> DRG ===");
 
         var sw = Stopwatch.StartNew();
 
         // 1. Build 360-degree parametric right hand & saturated SAI population
         var handSurface = new ParametricHandSurface();
-        var neurons = ArborFactory.BuildHandPopulation(handSurface, densityScale: 1.0f, masterSeed: 42);
+        var saiNeurons = ArborFactory.BuildHandPopulation(handSurface, densityScale: 1.0f, masterSeed: 42);
         sw.Stop();
 
-        int totalHeminodes = neurons.Sum(n => n.Heminodes.Length);
-        int totalComplexes = neurons.Sum(n => n.Complexes.Length);
+        int totalHeminodes = saiNeurons.Sum(n => n.Heminodes.Length);
+        int totalComplexes = saiNeurons.Sum(n => n.Complexes.Length);
         Console.WriteLine($"Generated 3D Right Hand SAI Map in {sw.ElapsedMilliseconds} ms:");
-        Console.WriteLine($"  * Total SAI Sensory Neurons:  {neurons.Count:N0}");
+        Console.WriteLine($"  * Total SAI Sensory Neurons:  {saiNeurons.Count:N0}");
         Console.WriteLine($"  * Total Heminodes:            {totalHeminodes:N0}");
         Console.WriteLine($"  * Total Merkel Complexes:     {totalComplexes:N0}");
 
-        // 2. Export interactive 3D HTML map with extra-osseous nerve splines
+        // 2. Export interactive 3D HTML map
         string htmlPath = Path.Combine(AppContext.BaseDirectory, "right_hand_3d_map.html");
-        HandVisualizer.ExportInteractiveHtml(neurons, htmlPath);
-        Console.WriteLine($"\nExported interactive 3D HTML map:  {htmlPath}");
+        HandVisualizer.ExportInteractiveHtml(saiNeurons, htmlPath);
+        Console.WriteLine();
+        Console.WriteLine($"Exported interactive 3D HTML map:  {htmlPath}");
 
-        // 3. Scenario A: Healthy Two-Finger Pad Probe (Index + Middle)
+        // 3. Scenario A & B: Palmar Two-Finger Pad Probe (Healthy vs. Carpal Tunnel)
         var probeStimulus = new MultiProbeStimulus3D(new List<TouchProbe3D>
         {
             new TouchProbe3D
@@ -58,51 +59,100 @@ class Program
             }
         });
 
-        RunScenario(
+        RunMultiModalScenario(
             "Scenario A: Healthy Two-Finger Pad Probe (Index + Middle)",
-            neurons,
+            saiNeurons,
+            follicles: null,
+            hairNeurons: null,
             probeStimulus,
             durationMs: 480f,
             carpalTunnelSeverity: 0.0f);
 
-        // 4. Scenario B: Carpal Tunnel Entrapment (Severity = 0.75 on Median Nerve)
-        RunScenario(
+        RunMultiModalScenario(
             "Scenario B: Carpal Tunnel Entrapment (0.75 Severity on Median Nerve)",
-            neurons,
+            saiNeurons,
+            follicles: null,
+            hairNeurons: null,
             probeStimulus,
             durationMs: 480f,
             carpalTunnelSeverity: 0.75f);
 
-        // 5. Scenario C: Dorsal Back-of-Hand Moving Brush Sweep (Radial Nerve -> Touch Domes)
-        var dorsalSweep = new MovingSweepStimulus3D
+        // 4. Build Male vs. Female Dorsal Hair Follicle Populations
+        var maleFollicles = HairFollicleFactory.BuildDorsalFollicles(handSurface, HairProfileConfig.AdultMaleDefault, seed: 314);
+        var maleHairNeurons = HairFollicleArborFactory.BuildDorsalHairPopulation(maleFollicles, seed: 515);
+
+        var femaleFollicles = HairFollicleFactory.BuildDorsalFollicles(handSurface, HairProfileConfig.AdultFemaleDefault, seed: 314);
+        var femaleHairNeurons = HairFollicleArborFactory.BuildDorsalHairPopulation(femaleFollicles, seed: 515);
+
+        Console.WriteLine();
+        Console.WriteLine("Dorsal Hair Follicle & Afferent Populations:");
+        Console.WriteLine($"  * Adult Male:   {maleFollicles.Count:N0} follicles ({maleFollicles.Count(f => f.FollicleType == HairFollicleType.Terminal)} terminal, {maleFollicles.Count(f => f.FollicleType == HairFollicleType.Vellus)} vellus) -> {maleHairNeurons.Count:N0} hair neurons");
+        Console.WriteLine($"  * Adult Female: {femaleFollicles.Count:N0} follicles ({femaleFollicles.Count(f => f.FollicleType == HairFollicleType.Terminal)} terminal, {femaleFollicles.Count(f => f.FollicleType == HairFollicleType.Vellus)} vellus) -> {femaleHairNeurons.Count:N0} hair neurons");
+
+        // Against-grain brush sweep (distal-to-proximal, opposite natural hair grain)
+        var againstGrainBrush = new MovingSweepStimulus3D
         {
-            StartPoint = new Vector3(24.0f, 35.0f, -8.5f),
-            EndPoint = new Vector3(-20.0f, 75.0f, -8.5f),
-            ContactRadiusMm = 5.5f,
-            PeakDepthMm = 0.90f,
+            StartPoint = new Vector3(-18.0f, 82.0f, -8.5f),
+            EndPoint = new Vector3(22.0f, 32.0f, -8.5f),
+            ContactRadiusMm = 6.5f,
+            PeakDepthMm = 0.75f,
             StartMs = 30f,
-            DurationMs = 360f,
+            DurationMs = 380f,
             DorsalOnly = true
         };
 
-        RunScenario(
-            "Scenario C: Dorsal Hand Moving Sweep (Radial Touch Domes)",
-            neurons,
-            dorsalSweep,
-            durationMs: 450f,
+        // With-grain brush sweep (proximal-to-distal, aligned with natural hair grain)
+        var withGrainBrush = new MovingSweepStimulus3D
+        {
+            StartPoint = new Vector3(22.0f, 32.0f, -8.5f),
+            EndPoint = new Vector3(-18.0f, 82.0f, -8.5f),
+            ContactRadiusMm = 6.5f,
+            PeakDepthMm = 0.75f,
+            StartMs = 30f,
+            DurationMs = 380f,
+            DorsalOnly = true
+        };
+
+        RunMultiModalScenario(
+            "Scenario C: Adult Male Dorsal Brush (Against Grain - SAI + Hair Follicles)",
+            saiNeurons,
+            maleFollicles.ToArray(),
+            maleHairNeurons,
+            againstGrainBrush,
+            durationMs: 460f,
+            carpalTunnelSeverity: 0.0f);
+
+        RunMultiModalScenario(
+            "Scenario D: Adult Female Dorsal Brush (Against Grain - Vellus + C-LTMR + Field)",
+            saiNeurons,
+            femaleFollicles.ToArray(),
+            femaleHairNeurons,
+            againstGrainBrush,
+            durationMs: 460f,
+            carpalTunnelSeverity: 0.0f);
+
+        RunMultiModalScenario(
+            "Scenario E: Adult Female Dorsal Brush (With Grain - Directional D-Hair Check)",
+            saiNeurons,
+            femaleFollicles.ToArray(),
+            femaleHairNeurons,
+            withGrainBrush,
+            durationMs: 460f,
             carpalTunnelSeverity: 0.0f);
     }
 
-    static void RunScenario(
+    static void RunMultiModalScenario(
         string title,
-        List<SaiSensoryNeuron> neurons,
+        List<SaiSensoryNeuron> saiNeurons,
+        HairFollicle[]? follicles,
+        List<HairFollicleNeuron>? hairNeurons,
         IStimulus3D stimulus,
         float durationMs,
         float carpalTunnelSeverity)
     {
-        Console.WriteLine($"\n--- {title} ({durationMs:F0} ms) ---");
+        Console.WriteLine();
+        Console.WriteLine($"--- {title} ({durationMs:F0} ms) ---");
 
-        // Build fresh peripheral nerves, Brachial Plexus & C6-T1 DRG compartments
         var medianNerve = new PeripheralNerve(PeripheralNerve.CreateDefaultConfig(PeripheralNerveType.Median));
         var ulnarNerve = new PeripheralNerve(PeripheralNerve.CreateDefaultConfig(PeripheralNerveType.Ulnar));
         var radialNerve = new PeripheralNerve(PeripheralNerve.CreateDefaultConfig(PeripheralNerveType.Radial));
@@ -135,20 +185,27 @@ class Program
 
         var plexus = new BrachialPlexus(drgs);
 
-        // Reset spike buffers and route afferents to nerves and home DRGs
-        foreach (var n in neurons)
+        var allAfferents = new List<ISensoryAfferent>(saiNeurons.Count + (hairNeurons?.Count ?? 0));
+        allAfferents.AddRange(saiNeurons);
+        if (hairNeurons != null)
+            allAfferents.AddRange(hairNeurons);
+
+        foreach (var a in allAfferents)
         {
-            n.PeripheralSpikeTimes.Clear();
-            n.CentralSpikeTimes.Clear();
-            var (nerveType, homeDrg) = PeripheralNerve.MapAnatomyToNerveAndDrg(n.Zone, n.Center);
-            nerves[nerveType].AssignAfferent(n, homeDrg);
-            drgs[homeDrg].RegisterNeuron(n);
+            a.PeripheralSpikeTimes.Clear();
+            a.CentralSpikeTimes.Clear();
+            var (nerveType, homeDrg) = PeripheralNerve.MapAnatomyToNerveAndDrg(a.Zone, a.Center);
+            nerves[nerveType].AssignAfferent(a, homeDrg);
+            drgs[homeDrg].RegisterNeuron(a);
         }
 
-        // Spatial culling: filter neurons within reach of the stimulus bounding volume
-        var activeNeurons = neurons
+        var activeSai = saiNeurons
             .Where(n => stimulus.IntersectsBoundingSphere(n.Center, n.BoundingRadiusMm + n.SkinBlurSigmaMm * 3.0f))
             .ToList();
+
+        var activeHair = hairNeurons != null
+            ? hairNeurons.Where(n => stimulus.IntersectsBoundingSphere(n.Center, n.BoundingRadiusMm + 8.0f)).ToList()
+            : new List<HairFollicleNeuron>();
 
         float dt = 0.1f;
         int steps = (int)(durationMs / dt);
@@ -159,34 +216,52 @@ class Program
         {
             float t = s * dt;
 
-            // 1. Step peripheral receptor transduction & heminode spike generation
-            Parallel.ForEach(activeNeurons, n =>
+            if (follicles != null && activeHair.Count > 0)
+            {
+                HairFollicleArborFactory.UpdateFollicleMechanics(follicles, t, dt, stimulus);
+            }
+
+            Parallel.ForEach(activeSai, n =>
             {
                 n.Step(t, dt, (pos, norm, time) => stimulus.Sample(pos, norm, time, n.SkinBlurSigmaMm));
             });
 
-            // 2. Propagate peripheral spikes through Median, Ulnar & Radial fascicles
+            if (follicles != null && activeHair.Count > 0)
+            {
+                Parallel.ForEach(activeHair, h =>
+                {
+                    h.Step(t, dt, follicles);
+                });
+            }
+
             transitBuffer.Clear();
             foreach (var nerve in nerves.Values)
                 nerve.PropagateSpikes(transitBuffer);
 
-            // 3. Sort spikes across Brachial Plexus into C6-T1 DRGs
             if (transitBuffer.Count > 0)
                 plexus.RouteSpikesToDrgs(transitBuffer);
 
-            // 4. Advance DRG SGC/K+ microenvironment
             foreach (var drg in drgs.Values)
                 drg.StepGanglionEnvironment(dt);
         }
 
         sw.Stop();
 
-        int peripheralSpikes = activeNeurons.Sum(n => n.PeripheralSpikeTimes.Count);
-        int centralSpikes = activeNeurons.Sum(n => n.CentralSpikeTimes.Count);
+        int saiPeriph = activeSai.Sum(n => n.PeripheralSpikeTimes.Count);
+        int hairPeriph = activeHair.Sum(n => n.PeripheralSpikeTimes.Count);
+        int centralTotal = drgs.Values.Sum(d => d.TotalCentralSpikesEmitted);
 
-        Console.WriteLine($"Simulated {activeNeurons.Count} active neurons in {sw.ElapsedMilliseconds} ms:");
-        Console.WriteLine($"  * Peripheral Heminode Spikes Emitted: {peripheralSpikes:N0}");
-        Console.WriteLine($"  * Central CNS Spikes Exiting DRGs:    {centralSpikes:N0}");
+        Console.WriteLine($"Simulated {activeSai.Count} SAI + {activeHair.Count} Hair afferents in {sw.ElapsedMilliseconds} ms:");
+        Console.WriteLine($"  * SAI Peripheral Spikes:  {saiPeriph:N0}");
+        if (hairNeurons != null)
+        {
+            int raSpikes = activeHair.Where(h => h.SubType == HairAfferentSubType.AbetaRaLanceolate).Sum(h => h.PeripheralSpikeTimes.Count);
+            int dHairSpikes = activeHair.Where(h => h.SubType == HairAfferentSubType.AdeltaDHair).Sum(h => h.PeripheralSpikeTimes.Count);
+            int cLtmrSpikes = activeHair.Where(h => h.SubType == HairAfferentSubType.CLtmr).Sum(h => h.PeripheralSpikeTimes.Count);
+            int fieldSpikes = activeHair.Where(h => h.SubType == HairAfferentSubType.AbetaFieldLtmr).Sum(h => h.PeripheralSpikeTimes.Count);
+            Console.WriteLine($"  * Hair Peripheral Spikes: {hairPeriph:N0} (Abeta-RA: {raSpikes}, Adelta-DHair: {dHairSpikes}, C-LTMR: {cLtmrSpikes}, Field-LTMR: {fieldSpikes})");
+        }
+        Console.WriteLine($"  * Total Central CNS Spikes Exiting DRGs: {centralTotal:N0}");
 
         foreach (var kv in drgs)
         {
