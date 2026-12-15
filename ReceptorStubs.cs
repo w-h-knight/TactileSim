@@ -127,42 +127,6 @@ public class SaiiRuffiniNeuron : ISensoryAfferent
 }
 
 /// <summary>
-/// Hairy-skin Hair Follicle afferent (Lanceolate or Circumferential endings).
-/// Supports A-beta RA, A-delta D-Hair, and unmyelinated C-LTMR fibers on dorsal skin.
-/// </summary>
-public class HairFollicleNeuron : ISensoryAfferent
-{
-    public int Id { get; }
-    public HandZone Zone { get; }
-    public SensoryModality Modality => SensoryModality.HairFollicle;
-    public AxonFiberType FiberType { get; }
-    public Vector3 Center { get; }
-    public Vector3 Normal { get; }
-    public float BoundingRadiusMm { get; }
-
-    public List<float> PeripheralSpikeTimes { get; } = new();
-    public List<float> CentralSpikeTimes { get; } = new();
-
-    private DrgTJunction _drg;
-
-    public HairFollicleNeuron(int id, HandZone zone, AxonFiberType fiberType, Vector3 center, Vector3 normal, float boundingRadiusMm = 4.0f)
-    {
-        Id = id;
-        Zone = zone;
-        FiberType = fiberType;
-        Center = center;
-        Normal = normal;
-        BoundingRadiusMm = boundingRadiusMm;
-        _drg = DrgTJunction.CreateDefault(fiberType);
-    }
-
-    public void Step(float timeMs, float dt, Func<Vector3, Vector3, float, SkinStimulusSample> sampleStimulus3D)
-    {
-        // TODO: Detect HairDeflectionVec angular velocity; C-LTMRs tune to slow stroking (1-10 cm/s) at ~32-34 C
-    }
-}
-
-/// <summary>
 /// Free nerve ending Thermoreceptor (A-delta Cold / TRPM8 or C-fiber Warmth / TRPV1-4).
 /// </summary>
 public class ThermoreceptorNeuron : ISensoryAfferent

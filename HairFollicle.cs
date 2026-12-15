@@ -44,6 +44,7 @@ public struct HairFollicle
     public float DeflectionSpeed;       // Magnitude of angular deflection velocity (rad/ms)
     public float DirectionalAlignment;  // +1.0 = brushed against grain (max A-delta D-hair response), -1.0 = with grain
     public float SkinDimpleIndentation; // Local vertical skin indentation around the follicle mouth (mm)
+    public float LastSurfacePressure;   // Previous step surface pressure for indentation rate calculation
 }
 
 /// <summary>
@@ -62,13 +63,13 @@ public static class HairFollicleFactory
         var follicles = new List<HairFollicle>();
 
         // Sample dorsal surface anchors by scaling dorsal SAI touch-dome seeds (~3.2x more follicles than touch domes)
-        var baseSeeds = handSurface.SampleNeuronSeeds(densityScale * 3.2f, seed);
+        var baseSeeds = handSurface.SampleNeuronSeeds(rng, densityScale * 3.2f);
         int nextId = 0;
 
         for (int i = 0; i < baseSeeds.Count; i++)
         {
             var s = baseSeeds[i];
-            if (s.Zone != HandZone.DorsalHand && s.Zone != HandZone.DorsalFingers)
+            if (s.Params.Zone != HandZone.DorsalHand && s.Params.Zone != HandZone.DorsalFingers)
                 continue;
 
             float roll = rng.NextSingle();
@@ -102,7 +103,7 @@ public static class HairFollicleFactory
             follicles.Add(new HairFollicle
             {
                 Id = nextId++,
-                Zone = s.Zone,
+                Zone = s.Params.Zone,
                 FollicleType = type,
                 SurfaceExitPosition = s.Position,
                 SurfaceNormal = s.Normal,

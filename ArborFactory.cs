@@ -222,7 +222,7 @@ public static class ArborFactory
         }
     }
 
-    private static Vector3[] BuildExtraOsseousNerveSpline(
+    internal static Vector3[] BuildExtraOsseousNerveSpline(
         HandZone zone,
         Vector3 trunkMergePoint,
         Vector3 surfaceNormal,

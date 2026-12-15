@@ -80,6 +80,9 @@ public class HairFollicleNeuron : ISensoryAfferent
         };
     }
 
+    public void Step(float timeMs, float dt, HairFollicle[] follicles)
+        => StepFromFollicles(timeMs, dt, follicles.AsSpan());
+
     public void StepFromFollicles(float timeMs, float dt, ReadOnlySpan<HairFollicle> follicles)
     {
         if (_refractoryTimer > 0f)
@@ -98,6 +101,16 @@ public class HairFollicleNeuron : ISensoryAfferent
             _ => 8.0f
         };
 
+        // Per-follicle transduction gain (pA per unit open channel state) calibrated to LIF threshold (7.5 pA)
+        float currentGain = Subtype switch
+        {
+            HairReceptorSubtype.AbetaRaLanceolate => 6.8f,
+            HairReceptorSubtype.AdeltaDHair => 4.0f,
+            HairReceptorSubtype.CLtmr => 4.2f,
+            HairReceptorSubtype.AbetaFieldLtmr => 1.85f,
+            _ => 3.0f
+        };
+
         float totalCurrent = 0f;
 
         for (int i = 0; i < InnervatedFollicles.Length; i++)
@@ -113,7 +126,7 @@ public class HairFollicleNeuron : ISensoryAfferent
             _piezoState[i] += (drive - _piezoState[i] / tauInact) * dt;
             _piezoState[i] = Math.Clamp(_piezoState[i], 0f, 1.5f);
 
-            totalCurrent += _piezoState[i] * link.CouplingWeight * link.CableAttenuation;
+            totalCurrent += _piezoState[i] * link.CouplingWeight * link.CableAttenuation * currentGain;
         }
 
         // Field-LTMR requires multi-follicle spatial summation (subtractive gating floor)
@@ -144,21 +157,21 @@ public class HairFollicleNeuron : ISensoryAfferent
 
         return Subtype switch
         {
-            // A-beta RA: high-gain velocity response to hair deflection + skin dimple
+            // A-beta RA: high-gain velocity response to hair shaft lever torque + skin dimple
             HairReceptorSubtype.AbetaRaLanceolate =>
-                (torqueSpeed * 38.0f + f.SkinDimpleIndentation * 6.0f),
+                (torqueSpeed * 1.15f + f.SkinDimpleIndentation * 0.11f),
 
             // A-delta D-Hair: ultra-sensitive when brushed against the natural hair grain
             HairReceptorSubtype.AdeltaDHair =>
-                (torqueSpeed * 45.0f + f.SkinDimpleIndentation * 8.0f) * MathF.Max(0.15f, 0.5f + 0.5f * f.DirectionalAlignment),
+                (torqueSpeed * 0.90f + f.SkinDimpleIndentation * 0.09f) * MathF.Max(0.15f, 0.5f + 0.5f * f.DirectionalAlignment),
 
             // C-LTMR: bell-curve velocity tuning peaking at gentle slow stroking (~0.02 - 0.10 rad/ms)
             HairReceptorSubtype.CLtmr =>
-                ComputeCTactileTuning(f.DeflectionSpeed) * 28.0f,
+                ComputeCTactileTuning(f.DeflectionSpeed) * 0.075f,
 
             // A-beta Field-LTMR: circumferential ring summing dimpling and deflection across wide arbor
             HairReceptorSubtype.AbetaFieldLtmr =>
-                (torqueSpeed * 12.0f + f.SkinDimpleIndentation * 9.0f),
+                (torqueSpeed * 1.2f + f.SkinDimpleIndentation * 0.45f),
 
             _ => 0f
         };
@@ -170,5 +183,10 @@ public class HairFollicleNeuron : ISensoryAfferent
         const float optimalSpeed = 0.035f;
         float ratio = MathF.Log(speed / optimalSpeed);
         return MathF.Exp(-0.5f * ratio * ratio);
+    }
+
+    void ISensoryAfferent.Step(float timeMs, float dt, Func<Vector3, Vector3, float, SkinStimulusSample> sampleStimulus3D)
+    {
+        // HairFollicleNeurons are stepped via Step(timeMs, dt, HairFollicle[]) after UpdateFollicleMechanics
     }
 }
